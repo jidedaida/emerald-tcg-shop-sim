@@ -6,6 +6,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type { CardTemplate, Finish, GradeRank } from '../types';
 import { tcgdexImg } from '../data/catalog';
+import { createEmeraldCardBackTexture } from './CardBack';
 
 interface Props {
   card: CardTemplate;
@@ -53,7 +54,6 @@ float star(vec2 p){
 }
 `;
 
-// Authentic Holo Card Studio 4-layer parallax fragment shader
 const MULTI_LAYER_FRAGMENT =
   SHARED_GLSL +
   `
@@ -83,7 +83,6 @@ void main() {
 }
 `;
 
-// Single-layer TCGdex holographic card fragment shader
 const SINGLE_LAYER_FRAGMENT =
   SHARED_GLSL +
   `
@@ -110,8 +109,8 @@ const EDGE_FRAGMENT =
   SHARED_GLSL +
   `
 void main() {
-  vec3 col = mix(vec3(0.55, 0.34, 0.10), spectrum(wave(vUv)), 0.65 + uFoil * 0.2);
-  gl_FragColor = vec4(col * 0.8 + 0.14, 1.0);
+  vec3 col = mix(vec3(0.65, 0.44, 0.14), spectrum(wave(vUv)), 0.65 + uFoil * 0.22);
+  gl_FragColor = vec4(col * 0.84 + 0.14, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }
@@ -122,40 +121,19 @@ const BACK_FRAGMENT =
   `
 uniform sampler2D tBack;
 void main() {
-  vec4 art = texture2D(tBack, vec2(1.0 - vUv.x, vUv.y));
-  vec2 p = vUv - 0.5;
-  float filigree = 0.5 + 0.5 * sin(length(p * vec2(1.0, 1.5)) * 100.0 + noise(p * 15.0) * 4.0);
-  vec3 col = mix(vec3(0.025, 0.042, 0.064), vec3(0.085, 0.092, 0.11), filigree * 0.35);
-  float border = step(0.465, max(abs(p.x), abs(p.y)));
-  col = mix(col, spectrum(wave(vUv)) * 0.55, border);
-  col += spectrum(wave(vUv)) * uFoil * 0.08;
-  col = mix(col, art.rgb, art.a);
-  gl_FragColor = vec4(pow(col, vec3(2.2)), 1.0);
+  vec2 uv = vUv;
+  vec3 art = texture2D(tBack, uv).rgb;
+  float w = wave(uv);
+  vec3 foil = spectrum(w * 0.85 + noise(uv * 6.0) * 0.12);
+  float sweep = pow(max(0.0, sin((uv.x * 0.78 - uv.y * 0.42 + uView.x * 1.9 + uView.y * 1.1) * 6.283)), 10.0);
+  vec3 col = mix(art, overlay(art, foil), uFoil * 0.22);
+  col += foil * sweep * uFoil * 0.24;
+  col += vec3(0.82, 0.94, 1.0) * star(uv) * uFoil * 0.42;
+  gl_FragColor = vec4(pow(max(col, vec3(0.0)), vec3(2.2)), 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }
 `;
-
-function createBackTexture(title: string, edition: string): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 1024;
-  c.height = 1536;
-  const ctx = c.getContext('2d')!;
-  ctx.fillStyle = 'rgba(255,255,255,0.95)';
-  ctx.fillRect(0, 0, 1024, 1536);
-  ctx.fillStyle = '#0a0a0a';
-  ctx.textAlign = 'left';
-  ctx.font = '700 28px Arial, sans-serif';
-  ctx.fillText('HOLO CARD STUDIO · EMERALD', 86, 120);
-  ctx.font = '800 76px Arial, sans-serif';
-  ctx.fillText(title.toUpperCase().slice(0, 18), 86, 700);
-  ctx.fillStyle = '#666666';
-  ctx.font = '600 24px Arial, sans-serif';
-  ctx.fillText(`EDITION ${edition}`, 86, 1418);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.NoColorSpace;
-  return tex;
-}
 
 function createRoundedCardMesh(
   frontMat: THREE.Material,
@@ -163,9 +141,9 @@ function createRoundedCardMesh(
   edgeMat: THREE.Material
 ): THREE.Group {
   const W = 5.4;
-  const H = 8.1; // 2:3 card aspect matching 1024x1536
+  const H = 8.1;
   const R = 0.28;
-  const D = 0.14;
+  const D = 0.16;
 
   const shape = new THREE.Shape();
   const x = -W / 2;
@@ -180,18 +158,16 @@ function createRoundedCardMesh(
   shape.lineTo(x, y + R);
   shape.quadraticCurveTo(x, y, x + R, y);
 
-  // Body extrusion (edges)
   const bodyGeo = new THREE.ExtrudeGeometry(shape, {
     depth: D,
     bevelEnabled: true,
-    bevelThickness: 0.03,
-    bevelSize: 0.03,
-    bevelSegments: 3,
+    bevelThickness: 0.032,
+    bevelSize: 0.032,
+    bevelSegments: 4,
   });
   bodyGeo.translate(0, 0, -D / 2);
 
-  // Normalize UVs on front/back faces
-  const faceGeo = new THREE.ShapeGeometry(shape, 24);
+  const faceGeo = new THREE.ShapeGeometry(shape, 28);
   const pos = faceGeo.attributes.position;
   const uvs = new Float32Array(pos.count * 2);
   for (let i = 0; i < pos.count; i++) {
@@ -203,10 +179,10 @@ function createRoundedCardMesh(
   const group = new THREE.Group();
   const bodyMesh = new THREE.Mesh(bodyGeo, edgeMat);
   const frontMesh = new THREE.Mesh(faceGeo, frontMat);
-  frontMesh.position.z = D / 2 + 0.032;
+  frontMesh.position.z = D / 2 + 0.034;
 
   const backMesh = new THREE.Mesh(faceGeo, backMat);
-  backMesh.position.z = -D / 2 - 0.032;
+  backMesh.position.z = -D / 2 - 0.034;
   backMesh.rotation.y = Math.PI;
 
   group.add(bodyMesh, frontMesh, backMesh);
@@ -218,19 +194,20 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
   const holo = card.holoStudio;
   const isMultiLayer = Boolean(holo);
 
-  const [foil, setFoil] = useState(holo?.parameters.foil ?? (card.rarity === 'UR' || card.rarity === 'SAR' ? 0.95 : 0.7));
+  const [foil, setFoil] = useState(
+    holo?.parameters.foil ?? (card.rarity === 'UR' || card.rarity === 'SAR' ? 0.95 : 0.72)
+  );
   const [scale, setScale] = useState(holo?.parameters.subjectScale ?? 1.05);
   const [depth, setDepth] = useState(holo?.parameters.subjectDepth ?? 0.42);
   const [bgDepth, setBgDepth] = useState(holo?.parameters.backgroundDepth ?? -0.25);
-  const [auto, setAuto] = useState(true);
-  const [flipped, setFlipped] = useState(false);
+  const [autoMode, setAutoMode] = useState<'off' | 'float' | 'spin360'>('float');
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const ctrlRef = useRef<{
     uniforms?: Record<string, THREE.IUniform>;
-    setAuto?: (v: boolean) => void;
-    flip?: () => void;
+    setAutoMode?: (m: 'off' | 'float' | 'spin360') => void;
+    flip180?: () => void;
     reset?: () => void;
     savePng?: () => void;
   }>({});
@@ -252,8 +229,8 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
     let animId = 0;
 
     const scene = new THREE.Scene();
-    const camera = new THREE.OrthographicCamera(-5, 5, 5.65, -5.65, 0.1, 100);
-    camera.position.set(0, 0, 20);
+    const camera = new THREE.PerspectiveCamera(32, container.clientWidth / Math.max(1, container.clientHeight), 0.1, 100);
+    camera.position.set(0, 0, 17.5);
     camera.lookAt(0, 0, 0);
 
     const renderer = new THREE.WebGLRenderer({
@@ -275,11 +252,11 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
     composer.addPass(new OutputPass());
 
     let root: THREE.Group | null = null;
-    let isAuto = true;
-    let isFlipped = false;
+    let curAutoMode: 'off' | 'float' | 'spin360' = 'float';
     let dragging = false;
-    let targetX = 0.03;
-    let targetY = -0.14;
+    // Unrestricted 360-degree target Euler angles (radians)
+    let targetX = 0.04;
+    let targetY = -0.18;
     let targetZoom = 1;
     let rotX = targetX;
     let rotY = targetY;
@@ -287,8 +264,12 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
     let lastTime = performance.now();
     let elapsed = 0;
 
+    const backTex = createEmeraldCardBackTexture(
+      `${holo?.edition ?? card.cardNumber} · ${card.setId}`
+    );
+
     const uniforms: Record<string, THREE.IUniform> = {
-      tBack: { value: createBackTexture(holo?.title ?? card.enName, holo?.edition ?? card.cardNumber) },
+      tBack: { value: backTex },
       uTime: { value: 0 },
       uView: { value: new THREE.Vector3(0, 0, 1) },
       uFoil: { value: foil },
@@ -303,14 +284,9 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
 
     const resize = () => {
       const w = container.clientWidth;
-      const h = container.clientHeight;
-      if (!w || !h) return;
-      const aspect = w / h;
-      const halfH = 5.4 / targetZoom;
-      camera.left = -halfH * aspect;
-      camera.right = halfH * aspect;
-      camera.top = halfH;
-      camera.bottom = -halfH;
+      const h = Math.max(1, container.clientHeight);
+      camera.aspect = w / h;
+      camera.position.z = 17.5 / targetZoom;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
       composer.setSize(w, h);
@@ -367,6 +343,7 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
           uniforms,
           vertexShader: VERTEX_SHADER,
           fragmentShader: BACK_FRAGMENT,
+          side: THREE.FrontSide,
         });
 
         root = createRoundedCardMesh(frontMat, backMat, edgeMat);
@@ -380,14 +357,22 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
           const dt = Math.min((now - lastTime) / 1000, 0.1) || 0;
           lastTime = now;
           elapsed += dt;
-          if (isAuto && !dragging && !isFlipped) {
-            targetY = Math.sin(elapsed * 0.72) * 0.36;
-            targetX = Math.sin(elapsed * 0.94) * 0.14;
+
+          if (!dragging) {
+            if (curAutoMode === 'spin360') {
+              targetY += dt * 1.15; // Smooth continuous 360° turntable revolution
+              targetX = Math.sin(elapsed * 0.7) * 0.18;
+            } else if (curAutoMode === 'float') {
+              targetY = Math.sin(elapsed * 0.72) * 0.42;
+              targetX = Math.sin(elapsed * 0.94) * 0.16;
+            }
           }
-          const ease = 1 - Math.exp(-dt * 8);
+
+          const ease = 1 - Math.exp(-dt * 10);
           rotX += (targetX - rotX) * ease;
           rotY += (targetY - rotY) * ease;
           if (root) {
+            root.rotation.order = 'YXZ';
             root.rotation.set(rotX, rotY, 0);
             root.updateMatrixWorld(true);
             uniforms.uView.value
@@ -409,19 +394,21 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
 
     loadTextures();
 
+    // Unrestricted 360-degree free orbit drag on BOTH X and Y!
     const onDown = (e: PointerEvent) => {
       if (e.button !== 0) return;
       dragging = true;
-      isAuto = false;
-      setAuto(false);
+      curAutoMode = 'off';
+      setAutoMode('off');
       lastPos = { x: e.clientX, y: e.clientY };
       container.setPointerCapture(e.pointerId);
     };
     const onMove = (e: PointerEvent) => {
       if (!dragging) return;
-      const base = isFlipped ? Math.PI : 0;
-      targetY = THREE.MathUtils.clamp(targetY + (e.clientX - lastPos.x) * 0.007, base - 0.65, base + 0.65);
-      targetX = THREE.MathUtils.clamp(targetX + (e.clientY - lastPos.y) * 0.006, -0.45, 0.45);
+      const dx = e.clientX - lastPos.x;
+      const dy = e.clientY - lastPos.y;
+      targetY += dx * 0.011; // Full 360° unrestricted horizontal spin!
+      targetX += dy * 0.011; // Full 360° unrestricted vertical tumble!
       lastPos = { x: e.clientX, y: e.clientY };
     };
     const onUp = () => {
@@ -429,8 +416,15 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
     };
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      targetZoom = THREE.MathUtils.clamp(targetZoom - e.deltaY * 0.001, 0.82, 1.22);
+      targetZoom = THREE.MathUtils.clamp(targetZoom - e.deltaY * 0.001, 0.72, 1.45);
       resize();
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+      if (e.key === 'ArrowLeft') { curAutoMode = 'off'; setAutoMode('off'); targetY -= 0.25; }
+      if (e.key === 'ArrowRight') { curAutoMode = 'off'; setAutoMode('off'); targetY += 0.25; }
+      if (e.key === 'ArrowUp') { curAutoMode = 'off'; setAutoMode('off'); targetX -= 0.22; }
+      if (e.key === 'ArrowDown') { curAutoMode = 'off'; setAutoMode('off'); targetX += 0.22; }
     };
 
     container.addEventListener('pointerdown', onDown);
@@ -438,29 +432,25 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
     container.addEventListener('pointerup', onUp);
     container.addEventListener('pointercancel', onUp);
     container.addEventListener('wheel', onWheel, { passive: false });
+    window.addEventListener('keydown', onKeyDown);
 
     const ro = new ResizeObserver(resize);
     ro.observe(container);
 
-    ctrlRef.current.setAuto = (v: boolean) => {
-      isAuto = v;
-      setAuto(v);
+    ctrlRef.current.setAutoMode = (m) => {
+      curAutoMode = m;
+      setAutoMode(m);
     };
-    ctrlRef.current.flip = () => {
-      isFlipped = !isFlipped;
-      isAuto = false;
-      setAuto(false);
-      setFlipped(isFlipped);
-      targetY = isFlipped ? Math.PI : 0;
-      targetX = 0;
+    ctrlRef.current.flip180 = () => {
+      curAutoMode = 'off';
+      setAutoMode('off');
+      targetY += Math.PI;
     };
     ctrlRef.current.reset = () => {
-      isFlipped = false;
-      isAuto = false;
-      setAuto(false);
-      setFlipped(false);
-      targetX = 0.03;
-      targetY = -0.14;
+      curAutoMode = 'off';
+      setAutoMode('off');
+      targetX = 0.04;
+      targetY = -0.18;
       targetZoom = 1;
       resize();
     };
@@ -481,6 +471,8 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
       container.removeEventListener('pointerup', onUp);
       container.removeEventListener('pointercancel', onUp);
       container.removeEventListener('wheel', onWheel);
+      window.removeEventListener('keydown', onKeyDown);
+      backTex.dispose();
       renderer.dispose();
     };
   }, [card.id]);
@@ -490,11 +482,11 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
       className="fixed inset-0 z-50 flex flex-col bg-white text-neutral-950"
       style={{ fontFamily: 'Inter, system-ui, sans-serif' }}
     >
-      {/* Flat Quiet Studio Header (per holo-card-studio holographic-route.md) */}
+      {/* Flat Quiet Studio Header */}
       <header className="flex flex-wrap items-center justify-between gap-4 px-6 py-4">
         <div>
           <div className="text-[11px] font-bold tracking-[0.22em] text-neutral-500">
-            HOLO CARD STUDIO {isMultiLayer ? '· 4-LAYER PARALLAX FOIL' : '· 3D FOIL INSPECTOR'}
+            HOLO CARD STUDIO · 360° FREE ORBIT {isMultiLayer ? '· 4-LAYER PARALLAX' : '· 3D FOIL'}
           </div>
           <div className="mt-1 flex items-baseline gap-3">
             <h2 className="text-xl font-extrabold tracking-tight text-neutral-950">
@@ -508,18 +500,28 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
           </div>
         </div>
 
-        <div className="flex items-center gap-4 text-xs font-bold tracking-wider">
+        <div className="flex flex-wrap items-center gap-3 text-xs font-bold tracking-wider">
           <button
-            onClick={() => ctrlRef.current.setAuto?.(!auto)}
-            className="cursor-pointer bg-transparent px-2 py-1 text-neutral-900 hover:text-emerald-700"
+            onClick={() => ctrlRef.current.setAutoMode?.(autoMode === 'spin360' ? 'off' : 'spin360')}
+            className={`cursor-pointer px-2.5 py-1 ${
+              autoMode === 'spin360' ? 'bg-neutral-950 text-white' : 'bg-transparent text-neutral-900 hover:text-emerald-700'
+            }`}
           >
-            {auto ? 'PAUSE' : 'AUTO'}
+            {autoMode === 'spin360' ? '360° SPINNING' : '360° SPIN'}
           </button>
           <button
-            onClick={() => ctrlRef.current.flip?.()}
+            onClick={() => ctrlRef.current.setAutoMode?.(autoMode === 'float' ? 'off' : 'float')}
+            className={`cursor-pointer px-2 py-1 ${
+              autoMode === 'float' ? 'text-emerald-700 underline underline-offset-4' : 'text-neutral-900 hover:text-emerald-700'
+            }`}
+          >
+            FLOAT
+          </button>
+          <button
+            onClick={() => ctrlRef.current.flip180?.()}
             className="cursor-pointer bg-transparent px-2 py-1 text-neutral-900 hover:text-emerald-700"
           >
-            {flipped ? 'FRONT' : 'FLIP'}
+            FLIP 180°
           </button>
           <button
             onClick={() => ctrlRef.current.reset?.()}
@@ -547,7 +549,7 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
         <div ref={stageRef} className="h-full w-full cursor-grab active:cursor-grabbing touch-none" />
         {loading && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-white/80 text-xs font-semibold tracking-widest text-neutral-500">
-            LOADING HOLOGRAPHIC LAYERS...
+            LOADING 360° HOLOGRAPHIC STAGE...
           </div>
         )}
         {errorMsg && (
@@ -556,7 +558,7 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
           </div>
         )}
         <div className="pointer-events-none absolute bottom-3 left-6 text-[11px] tracking-wider text-neutral-400">
-          拖拽旋转倾斜 · 滚轮缩放 · {holo ? holo.edition : card.cardNumber}
+          360° 无死角自由拖拽旋转（正反面与金属切边）· 滚轮缩放 · 方向键微调 · {holo ? holo.edition : card.cardNumber}
         </div>
       </div>
 

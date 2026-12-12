@@ -1292,37 +1292,46 @@ export default function App() {
               </div>
 
               <div className="grid grid-cols-3 gap-2 sm:grid-cols-5 md:grid-cols-7 lg:grid-cols-9">
-                {dexList.map((item) => (
-                  <div
-                    key={item.dexId}
-                    className={`flex flex-col items-center rounded-xl border p-1.5 text-center transition ${
-                      item.found
-                        ? 'border-emerald-500/40 bg-slate-900'
-                        : 'border-slate-800/80 bg-slate-950/60 opacity-55'
-                    }`}
-                  >
-                    <div className="aspect-[2/3] w-full overflow-hidden rounded-md bg-slate-950">
-                      {item.image ? (
-                        <img
-                          src={tcgdexImg(item.image, 'low')}
-                          alt={item.zh}
-                          loading="lazy"
-                          className={`h-full w-full object-cover ${item.found ? '' : 'grayscale brightness-40 contrast-125'}`}
-                        />
-                      ) : (
-                        <div className="flex h-full items-center justify-center p-1 text-[9px] text-slate-500">
-                          暂缺搁置
-                        </div>
-                      )}
+                {dexList.map((item) => {
+                  const baseTpl = CATALOG.byId[`${item.setId}-BASE-${item.dexId}`];
+                  return (
+                    <div
+                      key={item.dexId}
+                      onClick={() => {
+                        if (baseTpl) setInspectTarget({ card: baseTpl });
+                      }}
+                      title={baseTpl ? '点击进入 360° 自由旋转 3D 卡面预览' : undefined}
+                      className={`flex flex-col items-center rounded-xl border p-1.5 text-center transition ${
+                        baseTpl ? 'cursor-pointer hover:border-amber-400/70 hover:scale-[1.03]' : ''
+                      } ${
+                        item.found
+                          ? 'border-emerald-500/40 bg-slate-900'
+                          : 'border-slate-800/80 bg-slate-950/60 opacity-60'
+                      }`}
+                    >
+                      <div className="aspect-[2/3] w-full overflow-hidden rounded-md bg-slate-950">
+                        {item.image ? (
+                          <img
+                            src={tcgdexImg(item.image, 'low')}
+                            alt={item.zh}
+                            loading="lazy"
+                            className={`h-full w-full object-cover ${item.found ? '' : 'grayscale brightness-40 contrast-125'}`}
+                          />
+                        ) : (
+                          <div className="flex h-full items-center justify-center p-1 text-[9px] text-slate-500">
+                            暂缺搁置
+                          </div>
+                        )}
+                      </div>
+                      <div className="mt-1 w-full truncate text-[10px] font-bold text-slate-200">
+                        #{String(item.dexId).padStart(3, '0')} {item.zh}
+                      </div>
+                      <div className="text-[9px] text-slate-500">
+                        {item.setId} · {item.baseRarity}
+                      </div>
                     </div>
-                    <div className="mt-1 w-full truncate text-[10px] font-bold text-slate-200">
-                      #{String(item.dexId).padStart(3, '0')} {item.zh}
-                    </div>
-                    <div className="text-[9px] text-slate-500">
-                      {item.setId} · {item.baseRarity}
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </section>
           </div>
