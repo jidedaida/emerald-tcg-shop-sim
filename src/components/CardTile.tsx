@@ -9,6 +9,7 @@ interface Props {
   grade?: GradeRank;
   price?: number;
   compact?: boolean;
+  disableTilt?: boolean;
   onInspect3D?: () => void;
   footer?: React.ReactNode;
 }
@@ -28,14 +29,14 @@ const RARITY_BADGE: Record<Rarity, string> = {
 };
 
 const BORDER_GLOW: Partial<Record<Rarity, string>> = {
-  RR: 'ring-1 ring-indigo-400/70',
-  ACE: 'ring-2 ring-pink-500/80 shadow-pink-500/20',
-  AR: 'ring-2 ring-teal-400/80 shadow-teal-400/20',
-  SR: 'ring-2 ring-purple-400/85 shadow-purple-500/25',
-  S: 'ring-2 ring-cyan-400/80',
-  SSR: 'ring-2 ring-fuchsia-400/90 shadow-fuchsia-500/30',
-  SAR: 'ring-2 ring-amber-300 shadow-lg shadow-amber-400/30',
-  UR: 'ring-2 ring-yellow-400 shadow-lg shadow-yellow-400/35',
+  RR: 'ring-1 ring-indigo-400/75',
+  ACE: 'ring-2 ring-pink-500/85 shadow-pink-500/25',
+  AR: 'ring-2 ring-teal-400/85 shadow-teal-400/25',
+  SR: 'ring-2 ring-purple-400/90 shadow-purple-500/30',
+  S: 'ring-2 ring-cyan-400/85',
+  SSR: 'ring-2 ring-fuchsia-400/90 shadow-fuchsia-500/35',
+  SAR: 'ring-2 ring-amber-300 shadow-lg shadow-amber-400/35',
+  UR: 'ring-2 ring-yellow-400 shadow-lg shadow-yellow-400/40',
 };
 
 export const CardTile: React.FC<Props> = ({
@@ -44,25 +45,33 @@ export const CardTile: React.FC<Props> = ({
   grade = 'NONE',
   price,
   compact = false,
+  disableTilt = false,
   onInspect3D,
   footer,
 }) => {
-  const [tilt, setTilt] = useState({ rx: 0, ry: 0 });
+  const [tilt, setTilt] = useState({ rx: 0, ry: 0, mx: 50, my: 50, active: false });
   const [imgErr, setImgErr] = useState(false);
 
-  const isHolo =
-    ['R', 'RR', 'ACE', 'S', 'AR', 'SR', 'SSR', 'SAR', 'UR'].includes(card.rarity) ||
-    finish !== 'normal';
+  const isRainbowHolo = ['AR', 'SR', 'SSR', 'SAR', 'S'].includes(card.rarity);
+  const isVerticalHolo = ['R', 'RR', 'ACE'].includes(card.rarity);
+  const hasAnyHolo = isRainbowHolo || isVerticalHolo || card.rarity === 'UR' || finish !== 'normal';
 
   const onMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (disableTilt) return;
     const rect = e.currentTarget.getBoundingClientRect();
-    const px = (e.clientX - rect.left) / rect.width - 0.5;
-    const py = (e.clientY - rect.top) / rect.height - 0.5;
-    setTilt({ rx: -py * 14, ry: px * 16 });
+    const nx = (e.clientX - rect.left) / rect.width;
+    const ny = (e.clientY - rect.top) / rect.height;
+    setTilt({
+      rx: -(ny - 0.5) * 18,
+      ry: (nx - 0.5) * 20,
+      mx: Math.round(nx * 100),
+      my: Math.round(ny * 100),
+      active: true,
+    });
   };
 
   return (
-    <div className="flex flex-col rounded-xl bg-slate-900/85 p-2 border border-slate-800 hover:border-slate-600 transition">
+    <div className="flex flex-col rounded-xl bg-slate-900/90 p-2 border border-slate-800 hover:border-slate-600 transition">
       {/* Grading Slab Header */}
       {grade !== 'NONE' && (
         <div
@@ -85,35 +94,41 @@ export const CardTile: React.FC<Props> = ({
       <div
         className="card-holo-wrap relative aspect-[2/3] w-full cursor-pointer select-none"
         onMouseMove={onMove}
-        onMouseLeave={() => setTilt({ rx: 0, ry: 0 })}
+        onMouseLeave={() => setTilt({ rx: 0, ry: 0, mx: 50, my: 50, active: false })}
         onClick={onInspect3D}
         title={onInspect3D ? '点击进入 3D Holo Card Studio 全息鉴赏' : undefined}
       >
         <div
           className={`card-holo-inner relative h-full w-full overflow-hidden rounded-lg bg-slate-950 ${
             finish === 'masterball'
-              ? 'ring-2 ring-fuchsia-400 shadow-lg shadow-fuchsia-500/30'
+              ? 'ring-2 ring-fuchsia-400 shadow-lg shadow-fuchsia-500/35'
               : BORDER_GLOW[card.rarity] ?? 'ring-1 ring-slate-700'
           }`}
-          style={{
-            transform: `rotateX(${tilt.rx}deg) rotateY(${tilt.ry}deg)`,
-          }}
+          style={
+            {
+              transform: disableTilt ? undefined : `rotateX(${tilt.rx}deg) rotateY(${tilt.ry}deg)`,
+              '--mx': `${tilt.mx}%`,
+              '--my': `${tilt.my}%`,
+              '--o': tilt.active ? 1 : 0,
+            } as React.CSSProperties
+          }
         >
           {card.holoStudio ? (
-            /* Compose real 4-layer Holo Card Studio artwork seamlessly in thumbnail */
             <div className="relative h-full w-full">
               <img
                 src={`${card.holoStudio.basePath}/assets/background.png`}
                 alt={card.zhName}
+                draggable={false}
                 className="absolute inset-0 h-full w-full object-cover"
                 loading="lazy"
               />
               <img
                 src={`${card.holoStudio.basePath}/assets/subject.png`}
                 alt={card.zhName}
+                draggable={false}
                 className="absolute inset-0 h-full w-full object-cover"
                 style={{
-                  transform: `translate(${tilt.ry * 0.4}px, ${-tilt.rx * 0.4}px) scale(1.03)`,
+                  transform: `translate(${tilt.ry * 0.45}px, ${-tilt.rx * 0.45}px) scale(1.03)`,
                   transition: 'transform 0.14s ease-out',
                 }}
                 loading="lazy"
@@ -121,6 +136,7 @@ export const CardTile: React.FC<Props> = ({
               <img
                 src={`${card.holoStudio.basePath}/assets/text.png`}
                 alt={card.zhName}
+                draggable={false}
                 className="absolute inset-0 h-full w-full object-cover"
                 loading="lazy"
               />
@@ -129,6 +145,7 @@ export const CardTile: React.FC<Props> = ({
             <img
               src={tcgdexImg(card.image, compact ? 'low' : 'high')}
               alt={card.zhName}
+              draggable={false}
               onError={() => setImgErr(true)}
               className="h-full w-full object-cover"
               loading="lazy"
@@ -141,20 +158,26 @@ export const CardTile: React.FC<Props> = ({
             </div>
           )}
 
-          {/* Holographic / Foil Overlays */}
-          {card.rarity === 'UR' && <div className="holo-foil-gold pointer-events-none absolute inset-0" />}
-          {isHolo && card.rarity !== 'UR' && (
+          {/* Pointer-tracked multi-tier holographic overlays (pokemon-cards-css inspired) */}
+          {card.rarity === 'UR' && (
+            <div className="holo-foil-gold pointer-events-none absolute inset-0" style={{ opacity: 0.82 }} />
+          )}
+          {card.rarity !== 'UR' && isRainbowHolo && (
             <div
-              className={`pointer-events-none absolute inset-0 ${
-                finish === 'masterball'
-                  ? 'holo-foil-masterball'
-                  : finish === 'pokeball'
-                  ? 'holo-foil-pokeball'
-                  : 'holo-foil-rainbow'
-              }`}
-              style={{ opacity: ['SAR', 'SSR', 'SR', 'AR'].includes(card.rarity) ? 0.85 : 0.45 }}
+              className="holo-foil-rainbow pointer-events-none absolute inset-0"
+              style={{ opacity: card.rarity === 'SAR' || card.rarity === 'SSR' ? 0.68 : 0.46 }}
             />
           )}
+          {card.rarity !== 'UR' && !isRainbowHolo && isVerticalHolo && (
+            <div className="holo-foil-vertical pointer-events-none absolute inset-0" style={{ opacity: 0.42 }} />
+          )}
+          {finish === 'masterball' && (
+            <div className="holo-foil-masterball pointer-events-none absolute inset-0" />
+          )}
+          {finish === 'pokeball' && (
+            <div className="holo-foil-pokeball pointer-events-none absolute inset-0" />
+          )}
+          {hasAnyHolo && <div className="holo-glare pointer-events-none absolute inset-0" />}
 
           {/* Top-left Rarity Badge */}
           <div className="absolute top-1.5 left-1.5 flex flex-wrap gap-1">

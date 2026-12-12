@@ -6,81 +6,268 @@
   }
 }
 
-/* Holographic Card Shimmer & Foil Overlays */
+/* =========================================================
+   Holographic Card Foil System (inspired by pokemon-cards-css)
+   Uses pointer-tracked CSS variables: --mx, --my, --o (0..1)
+   ========================================================= */
 .card-holo-wrap {
-  perspective: 900px;
+  perspective: 950px;
 }
 
 .card-holo-inner {
   transform-style: preserve-3d;
-  transition: transform 0.16s ease-out, box-shadow 0.2s ease;
+  transition: transform 0.14s ease-out, box-shadow 0.2s ease;
+  --mx: 50%;
+  --my: 50%;
+  --o: 0;
 }
 
+/* Specular spotlight glare following cursor */
+.holo-glare {
+  background: radial-gradient(
+    farthest-corner circle at var(--mx) var(--my),
+    rgba(255, 255, 255, 0.52) 0%,
+    rgba(255, 255, 255, 0.16) 28%,
+    rgba(0, 0, 0, 0.25) 95%
+  );
+  mix-blend-mode: overlay;
+  opacity: calc(0.3 + var(--o) * 0.7);
+  transition: opacity 0.2s ease;
+}
+
+/* Fine etched diagonal rainbow prism (SAR / SR / SSR / AR) */
 .holo-foil-rainbow {
-  background: linear-gradient(
-    115deg,
-    transparent 18%,
-    rgba(255, 92, 168, 0.34) 34%,
-    rgba(255, 224, 92, 0.36) 48%,
-    rgba(72, 228, 255, 0.36) 62%,
-    rgba(168, 120, 255, 0.3) 74%,
-    transparent 88%
-  );
-  mix-blend-mode: color-dodge;
-  background-size: 220% 220%;
-  animation: holoSweep 4.2s ease-in-out infinite;
-}
-
-.holo-foil-gold {
-  background: linear-gradient(
-    120deg,
-    transparent 15%,
-    rgba(255, 215, 95, 0.48) 42%,
-    rgba(255, 248, 200, 0.6) 50%,
-    rgba(218, 155, 38, 0.42) 60%,
-    transparent 85%
-  );
-  mix-blend-mode: color-dodge;
-  background-size: 240% 240%;
-  animation: holoSweep 3.4s ease-in-out infinite;
-}
-
-.holo-foil-masterball {
   background-image:
-    radial-gradient(circle at 30% 30%, rgba(192, 108, 255, 0.42) 0%, transparent 45%),
-    radial-gradient(circle at 72% 70%, rgba(255, 110, 210, 0.35) 0%, transparent 48%),
+    repeating-linear-gradient(
+      115deg,
+      rgba(255, 76, 152, 0.42) 0%,
+      rgba(255, 214, 70, 0.42) 14%,
+      rgba(68, 232, 168, 0.42) 28%,
+      rgba(64, 196, 255, 0.42) 42%,
+      rgba(176, 112, 255, 0.42) 56%,
+      rgba(255, 76, 152, 0.42) 70%
+    ),
     repeating-linear-gradient(
       -45deg,
       rgba(255, 255, 255, 0.08) 0px,
-      rgba(255, 255, 255, 0.08) 2px,
+      rgba(255, 255, 255, 0.08) 1px,
+      transparent 1px,
+      transparent 4px
+    );
+  background-size: 260% 260%, 100% 100%;
+  background-position: var(--mx) var(--my), center;
+  mix-blend-mode: color-dodge;
+  filter: brightness(1.06) contrast(1.18) saturate(1.25);
+}
+
+/* Fine texture holo bars (R / RR / ACE) */
+.holo-foil-vertical {
+  background-image:
+    repeating-linear-gradient(
+      90deg,
+      rgba(125, 211, 252, 0.25) 0px,
+      rgba(192, 132, 252, 0.28) 6px,
+      rgba(253, 224, 71, 0.24) 12px,
+      rgba(52, 211, 153, 0.26) 18px
+    );
+  background-size: 200% 200%;
+  background-position: var(--mx) var(--my);
+  mix-blend-mode: color-dodge;
+}
+
+/* Brushed obsidian & molten gold secret foil (UR) */
+.holo-foil-gold {
+  background-image:
+    linear-gradient(
+      125deg,
+      transparent 12%,
+      rgba(255, 215, 92, 0.56) 36%,
+      rgba(255, 250, 215, 0.72) 48%,
+      rgba(218, 152, 34, 0.52) 60%,
+      transparent 86%
+    ),
+    repeating-linear-gradient(
+      135deg,
+      rgba(255, 232, 140, 0.14) 0px,
+      rgba(255, 232, 140, 0.14) 2px,
       transparent 2px,
-      transparent 9px
+      transparent 6px
+    );
+  background-size: 250% 250%, 100% 100%;
+  background-position: var(--mx) var(--my), center;
+  mix-blend-mode: color-dodge;
+}
+
+/* Master Ball iridescent purple cosmic sheen */
+.holo-foil-masterball {
+  background-image:
+    radial-gradient(circle at var(--mx) var(--my), rgba(232, 121, 249, 0.52) 0%, transparent 48%),
+    radial-gradient(circle at 28% 28%, rgba(168, 85, 247, 0.38) 0%, transparent 45%),
+    repeating-linear-gradient(
+      -45deg,
+      rgba(255, 255, 255, 0.12) 0px,
+      rgba(255, 255, 255, 0.12) 2px,
+      transparent 2px,
+      transparent 8px
     );
   mix-blend-mode: screen;
 }
 
+/* Poké Ball reverse sheen */
 .holo-foil-pokeball {
   background-image:
-    radial-gradient(circle at 50% 45%, rgba(255, 255, 255, 0.25) 0%, transparent 55%),
+    radial-gradient(circle at var(--mx) var(--my), rgba(255, 255, 255, 0.34) 0%, transparent 52%),
     repeating-linear-gradient(
       45deg,
-      rgba(255, 255, 255, 0.05) 0px,
-      rgba(255, 255, 255, 0.05) 3px,
+      rgba(255, 255, 255, 0.07) 0px,
+      rgba(255, 255, 255, 0.07) 3px,
       transparent 3px,
       transparent 10px
     );
   mix-blend-mode: overlay;
 }
 
-@keyframes holoSweep {
-  0% { background-position: 0% 25%; }
-  50% { background-position: 100% 75%; }
-  100% { background-position: 0% 25%; }
+/* =========================================================
+   Pack Tearing & Card Stack Animations (PTCG Pocket style)
+   ========================================================= */
+@keyframes foilCrimpSheen {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+
+.foil-crimp {
+  background-image:
+    repeating-linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.18) 0px,
+      rgba(255, 255, 255, 0.18) 2px,
+      rgba(0, 0, 0, 0.18) 2px,
+      rgba(0, 0, 0, 0.18) 4px
+    ),
+    linear-gradient(90deg, #94a3b8, #f8fafc, #cbd5e1, #e2e8f0, #64748b);
+  background-size: 100% 100%, 240% 100%;
+  animation: foilCrimpSheen 5s ease-in-out infinite;
+}
+
+@keyframes topStripFly {
+  0% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
+    opacity: 1;
+  }
+  40% {
+    transform: translate3d(58px, -78px, 0) rotate(18deg) scale(1.04);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(190px, -210px, 0) rotate(44deg) scale(0.82);
+    opacity: 0;
+  }
+}
+
+.animate-strip-fly {
+  animation: topStripFly 0.62s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes packDropDown {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+  }
+  45% {
+    transform: translate3d(0, 32px, 0) scale(0.97);
+    opacity: 0.95;
+  }
+  100% {
+    transform: translate3d(0, 170px, 0) scale(0.86);
+    opacity: 0;
+  }
+}
+
+.animate-pack-drop {
+  animation: packDropDown 0.68s cubic-bezier(0.4, 0, 0.2, 1) 0.15s forwards;
+}
+
+@keyframes stackRiseUp {
+  0% {
+    transform: translate3d(0, 115px, 0) scale(0.84);
+    opacity: 0;
+  }
+  55% {
+    transform: translate3d(0, -14px, 0) scale(1.03);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+  }
+}
+
+.animate-stack-rise {
+  animation: stackRiseUp 0.64s cubic-bezier(0.18, 0.89, 0.32, 1.24) forwards;
+}
+
+@keyframes burstBeam {
+  0% {
+    transform: scaleY(0.1) scaleX(0.4);
+    opacity: 0;
+  }
+  30% {
+    transform: scaleY(1.25) scaleX(1.1);
+    opacity: 1;
+  }
+  100% {
+    transform: scaleY(1.8) scaleX(1.6);
+    opacity: 0;
+  }
+}
+
+.animate-burst-beam {
+  animation: burstBeam 0.72s ease-out forwards;
+}
+
+@keyframes particleShoot {
+  0% {
+    transform: translate3d(0, 0, 0) scale(0.4);
+    opacity: 1;
+  }
+  70% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(var(--tx), var(--ty), 0) scale(1.2) rotate(var(--rot));
+    opacity: 0;
+  }
+}
+
+.animate-particle {
+  animation: particleShoot 0.85s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes hitShake {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  18% { transform: translate3d(-6px, 3px, 0); }
+  36% { transform: translate3d(6px, -4px, 0); }
+  54% { transform: translate3d(-4px, -2px, 0); }
+  72% { transform: translate3d(4px, 2px, 0); }
+}
+
+.animate-hit-shake {
+  animation: hitShake 0.42s ease-in-out;
+}
+
+@keyframes swipeHintFloat {
+  0%, 100% { transform: translateX(0px); opacity: 0.7; }
+  50% { transform: translateX(10px); opacity: 1; }
+}
+
+.animate-swipe-hint {
+  animation: swipeHintFloat 1.4s ease-in-out infinite;
 }
 
 @keyframes packPulse {
-  0%, 100% { box-shadow: 0 0 24px rgba(16, 185, 129, 0.35); }
-  50% { box-shadow: 0 0 42px rgba(251, 191, 36, 0.55); }
+  0%, 100% { box-shadow: 0 0 26px rgba(16, 185, 129, 0.32); }
+  50% { box-shadow: 0 0 46px rgba(251, 191, 36, 0.52); }
 }
 
 .pack-glow {
