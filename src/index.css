@@ -1,0 +1,104 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    font-family: 'Inter', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif;
+  }
+}
+
+/* Holographic Card Shimmer & Foil Overlays */
+.card-holo-wrap {
+  perspective: 900px;
+}
+
+.card-holo-inner {
+  transform-style: preserve-3d;
+  transition: transform 0.16s ease-out, box-shadow 0.2s ease;
+}
+
+.holo-foil-rainbow {
+  background: linear-gradient(
+    115deg,
+    transparent 18%,
+    rgba(255, 92, 168, 0.34) 34%,
+    rgba(255, 224, 92, 0.36) 48%,
+    rgba(72, 228, 255, 0.36) 62%,
+    rgba(168, 120, 255, 0.3) 74%,
+    transparent 88%
+  );
+  mix-blend-mode: color-dodge;
+  background-size: 220% 220%;
+  animation: holoSweep 4.2s ease-in-out infinite;
+}
+
+.holo-foil-gold {
+  background: linear-gradient(
+    120deg,
+    transparent 15%,
+    rgba(255, 215, 95, 0.48) 42%,
+    rgba(255, 248, 200, 0.6) 50%,
+    rgba(218, 155, 38, 0.42) 60%,
+    transparent 85%
+  );
+  mix-blend-mode: color-dodge;
+  background-size: 240% 240%;
+  animation: holoSweep 3.4s ease-in-out infinite;
+}
+
+.holo-foil-masterball {
+  background-image:
+    radial-gradient(circle at 30% 30%, rgba(192, 108, 255, 0.42) 0%, transparent 45%),
+    radial-gradient(circle at 72% 70%, rgba(255, 110, 210, 0.35) 0%, transparent 48%),
+    repeating-linear-gradient(
+      -45deg,
+      rgba(255, 255, 255, 0.08) 0px,
+      rgba(255, 255, 255, 0.08) 2px,
+      transparent 2px,
+      transparent 9px
+    );
+  mix-blend-mode: screen;
+}
+
+.holo-foil-pokeball {
+  background-image:
+    radial-gradient(circle at 50% 45%, rgba(255, 255, 255, 0.25) 0%, transparent 55%),
+    repeating-linear-gradient(
+      45deg,
+      rgba(255, 255, 255, 0.05) 0px,
+      rgba(255, 255, 255, 0.05) 3px,
+      transparent 3px,
+      transparent 10px
+    );
+  mix-blend-mode: overlay;
+}
+
+@keyframes holoSweep {
+  0% { background-position: 0% 25%; }
+  50% { background-position: 100% 75%; }
+  100% { background-position: 0% 25%; }
+}
+
+@keyframes packPulse {
+  0%, 100% { box-shadow: 0 0 24px rgba(16, 185, 129, 0.35); }
+  50% { box-shadow: 0 0 42px rgba(251, 191, 36, 0.55); }
+}
+
+.pack-glow {
+  animation: packPulse 2.4s ease-in-out infinite;
+}
+
+/* Custom thin dark scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: rgba(15, 23, 42, 0.4);
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.5);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(16, 185, 129, 0.65);
+}

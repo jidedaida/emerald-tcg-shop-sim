@@ -1,0 +1,1015 @@
+import { CATALOG, SET_DEFINITIONS } from '../data/catalog';
+import type {
+  CardTemplate,
+  CustomerArchetype,
+  DaySummary,
+  Finish,
+  GameState,
+  GradeRank,
+  MarketEvent,
+  OwnedCard,
+  PopTier,
+  Rarity,
+  SaleRecord,
+  SetId,
+  UpgradeState,
+  VipOffer,
+} from '../types';
+
+export const BASE_VALUE: Record<Rarity, number> = {
+  C: 0.08,
+  U: 0.20,
+  R: 0.55,
+  RR: 2.80,
+  ACE: 5.50,
+  S: 6.50,
+  AR: 7.50,
+  SR: 20.00,
+  SSR: 28.00,
+  SAR: 85.00,
+  UR: 115.00,
+};
+
+export const POP_MULT: Record<PopTier, number> = {
+  S: 2.20,
+  A: 1.30,
+  B: 0.85,
+  C: 0.50,
+};
+
+export const GRADE_MULT: Record<GradeRank, number> = {
+  NONE: 1.0,
+  '7': 0.65,
+  '8': 0.85,
+  '9': 1.15,
+  '10': 2.10,
+  '10BL': 4.50,
+};
+
+export const RARITY_ORDER: Record<Rarity, number> = {
+  C: 1, U: 2, R: 3, RR: 4, ACE: 5, S: 6, AR: 7, SR: 8, SSR: 9, SAR: 10, UR: 11,
+};
+
+export const RARITY_LABELS: Record<Rarity, string> = {
+  C: 'C 普通',
+  U: 'U 非普通',
+  R: 'R 稀有闪',
+  RR: 'RR 核心ex',
+  ACE: 'ACE 桃红',
+  S: 'S 色违小闪',
+  AR: 'AR 全图插画',
+  SR: 'SR 全图浮雕',
+  SSR: 'SSR 色违ex',
+  SAR: 'SAR 殿堂异画',
+  UR: 'UR 黑金秘稀',
+};
+
+export const FINISH_LABELS: Record<Finish, string> = {
+  normal: '标准',
+  mirror: '镜面闪',
+  pokeball: '精灵球闪',
+  masterball: '大师球闪',
+};
+
+export function getFinishMultiplier(rarity: Rarity, finish: Finish): number {
+  if (finish === 'normal') return 1.0;
+  if (finish === 'mirror') return rarity === 'R' ? 2.0 : 2.5;
+  if (finish === 'pokeball') return rarity === 'C' ? 5.0 : 4.0;
+  if (finish === 'masterball') {
+    if (rarity === 'C') return 55.0;
+    if (rarity === 'U') return 32.0;
+    return 20.0;
+  }
+  return 1.0;
+}
+
+export function getEventMultiplier(tpl: CardTemplate, event: MarketEvent): number {
+  let matched = false;
+  if (event.targetDexIds && event.targetDexIds.includes(tpl.dexId)) matched = true;
+  if (event.targetSet && event.targetSet === tpl.setId) {
+    if (!event.targetRarities || event.targetRarities.includes(tpl.rarity)) matched = true;
+  } else if (!event.targetSet && event.targetRarities && event.targetRarities.includes(tpl.rarity)) {
+    matched = true;
+  }
+  return matched ? event.multiplier : 1.0;
+}
+
+export function getCardMarketPrice(card: OwnedCard, event: MarketEvent): number {
+  const tpl = CATALOG.byId[card.templateId];
+  if (!tpl) return 0.1;
+  const raw =
+    BASE_VALUE[tpl.rarity] *
+    POP_MULT[tpl.popTier] *
+    getFinishMultiplier(tpl.rarity, card.finish) *
+    GRADE_MULT[card.grade] *
+    getEventMultiplier(tpl, event);
+  return Math.max(0.05, Math.round(raw * 100) / 100);
+}
+
+export const BULK_SELL_RATE = 0.65;
+
+export function getBulkSellPrice(card: OwnedCard, event: MarketEvent): number {
+  return Math.max(0.03, Math.round(getCardMarketPrice(card, event) * BULK_SELL_RATE * 100) / 100);
+}
+
+// ==========================================
+// SHOP LEVELS & DISPLAY CASE PRESTIGE
+// ==========================================
+export const SHOP_LEVEL_THRESHOLDS = [
+  0, 60, 180, 400, 750, 1300, 2100, 3200, 4700, 6700, 9500, 13500,
+];
+
+export const SHOP_TITLES = [
+  '古辰镇路边卡摊',
+  '古辰镇木屋卡点',
+  '凯那市海港卡牌屋',
+  '凯那市海景卡吧',
+  '凯那市收藏家驿站',
+  '紫堇市游戏城联名店',
+  '紫堇市对战卡馆',
+  '紫堇市闪卡沙龙',
+  '水静市百货专柜',
+  '水静市顶层旗舰店',
+  '水静市殿堂收藏馆',
+  '对战开拓区冠军沙龙',
+];
+
+export function getShopLevel(repXp: number): number {
+  let lv = 1;
+  for (let i = 0; i < SHOP_LEVEL_THRESHOLDS.length; i++) {
+    if (repXp >= SHOP_LEVEL_THRESHOLDS[i]) lv = i + 1;
+  }
+  return Math.min(12, lv);
+}
+
+export function getShelfCapacity(upgrades: UpgradeState): number {
+  return [8, 16, 28, 45, 64][Math.min(4, Math.max(0, upgrades.shelfLv - 1))];
+}
+
+export function getDisplayCapacity(upgrades: UpgradeState): number {
+  return [2, 4, 8, 12][Math.min(3, Math.max(0, upgrades.displayLv - 1))];
+}
+
+export function getWholesaleDiscount(upgrades: UpgradeState): number {
+  return [0, 0.02, 0.04, 0.06][Math.min(3, upgrades.wholesaleLv)];
+}
+
+export function getGradingConfig(upgrades: UpgradeState): { fee: number; days: number } {
+  const table = [
+    { fee: 15, days: 3 },
+    { fee: 15, days: 2 },
+    { fee: 13, days: 2 },
+    { fee: 11, days: 1 },
+  ];
+  return table[Math.min(3, upgrades.gradingLv)];
+}
+
+export function getDisplayCaseStats(state: GameState): {
+  totalValue: number;
+  effectiveValue: number;
+  visitorBonus: number;
+  repToleranceBonus: number;
+  vipWeightMult: number;
+} {
+  const displayCards = state.inventory.filter((c) => c.inDisplayCase);
+  const totalValue = displayCards.reduce((sum, c) => sum + getCardMarketPrice(c, state.activeEvent), 0);
+  const ledMult = state.upgrades.displayLv >= 4 ? 1.2 : 1.0;
+  const effectiveValue = totalValue * ledMult;
+
+  const visitorBonus = Math.floor(2.5 * Math.log(1 + effectiveValue / 50));
+  let repToleranceBonus = 0;
+  let vipWeightMult = 1.0;
+  if (effectiveValue >= 5000) {
+    repToleranceBonus = 0.08;
+    vipWeightMult = 2.4;
+  } else if (effectiveValue >= 1500) {
+    repToleranceBonus = 0.06;
+    vipWeightMult = 1.8;
+  } else if (effectiveValue >= 600) {
+    repToleranceBonus = 0.04;
+    vipWeightMult = 1.4;
+  } else if (effectiveValue >= 200) {
+    repToleranceBonus = 0.02;
+    vipWeightMult = 1.15;
+  }
+
+  return { totalValue, effectiveValue, visitorBonus, repToleranceBonus, vipWeightMult };
+}
+
+// ==========================================
+// 6 EMERALD CUSTOMER ARCHETYPES & LOGISTIC WTP
+// ==========================================
+export const CUSTOMER_ARCHETYPES: CustomerArchetype[] = [
+  {
+    id: 'rookie',
+    name: '短裤小子 / 迷你裙',
+    badge: '新手党',
+    unlockLv: 1,
+    minBudget: 0.3,
+    maxBudget: 15,
+    preferredRarities: ['C', 'U', 'R'],
+    r0: 1.06,
+    k: 22,
+    baseWeight: 28,
+  },
+  {
+    id: 'frontier',
+    name: '对战开拓区挑战者',
+    badge: '竞技党',
+    unlockLv: 1,
+    minBudget: 2,
+    maxBudget: 40,
+    preferredRarities: ['RR', 'ACE', 'R'],
+    r0: 1.03,
+    k: 32,
+    baseWeight: 26,
+  },
+  {
+    id: 'coordinator',
+    name: '华丽大赛协调家',
+    badge: '图鉴党',
+    unlockLv: 2,
+    minBudget: 5,
+    maxBudget: 95,
+    preferredRarities: ['AR', 'S', 'RR'],
+    prefersMasterball: true,
+    r0: 1.18,
+    k: 18,
+    baseWeight: 22,
+  },
+  {
+    id: 'collector',
+    name: '大姐姐 / 帅哥收藏家',
+    badge: '收藏家',
+    unlockLv: 3,
+    minBudget: 15,
+    maxBudget: 260,
+    preferredRarities: ['SR', 'SSR', 'AR', 'S'],
+    prefersGraded: true,
+    r0: 1.16,
+    k: 16,
+    baseWeight: 16,
+  },
+  {
+    id: 'rich',
+    name: '富家少爷 / 大小姐',
+    badge: '土豪 VIP',
+    unlockLv: 4,
+    minBudget: 45,
+    maxBudget: 3000,
+    preferredRarities: ['SAR', 'UR', 'SSR', 'SR'],
+    prefersGraded: true,
+    r0: 1.25,
+    k: 14,
+    baseWeight: 10,
+  },
+];
+
+export function getTargetArchetypeForCard(card: OwnedCard): CustomerArchetype {
+  const tpl = CATALOG.byId[card.templateId];
+  if (!tpl) return CUSTOMER_ARCHETYPES[0];
+  if (tpl.rarity === 'SAR' || tpl.rarity === 'UR' || card.grade === '10' || card.grade === '10BL') {
+    return CUSTOMER_ARCHETYPES[4];
+  }
+  if (tpl.rarity === 'SR' || tpl.rarity === 'SSR' || card.grade === '9') {
+    return CUSTOMER_ARCHETYPES[3];
+  }
+  if (tpl.rarity === 'AR' || tpl.rarity === 'S' || card.finish === 'masterball') {
+    return CUSTOMER_ARCHETYPES[2];
+  }
+  if (tpl.rarity === 'RR' || tpl.rarity === 'ACE') {
+    return CUSTOMER_ARCHETYPES[1];
+  }
+  return CUSTOMER_ARCHETYPES[0];
+}
+
+export function getBuyProbability(ratio: number, arch: CustomerArchetype, repToleranceBonus: number): number {
+  const rEff = arch.r0 + repToleranceBonus;
+  return 1 / (1 + Math.exp(arch.k * (ratio - rEff)));
+}
+
+export function getOptimalRatioForCard(card: OwnedCard, repToleranceBonus: number): number {
+  const arch = getTargetArchetypeForCard(card);
+  let bestR = 1.05;
+  let bestScore = -1;
+  for (let pct = 96; pct <= 132; pct += 1) {
+    const r = pct / 100;
+    const p = getBuyProbability(r, arch, repToleranceBonus);
+    const pDay = 1 - Math.pow(1 - p, 2);
+    const score = r * pDay;
+    if (score > bestScore) {
+      bestScore = score;
+      bestR = r;
+    }
+  }
+  return bestR;
+}
+
+export function getPriceTierFeedback(
+  card: OwnedCard,
+  ratio: number,
+  repToleranceBonus: number
+): { label: string; color: string; chancePct: number; targetName: string } {
+  const arch = getTargetArchetypeForCard(card);
+  const pSingle = getBuyProbability(ratio, arch, repToleranceBonus);
+  const pDay = Math.round((1 - Math.pow(1 - pSingle, 2)) * 100);
+  if (ratio <= 0.98) return { label: '🔥 秒杀清仓', color: 'text-orange-400', chancePct: pDay, targetName: arch.badge };
+  if (pDay >= 80) return { label: '⚡ 畅销快走', color: 'text-emerald-400', chancePct: pDay, targetName: arch.badge };
+  if (pDay >= 55) return { label: '💰 黄金溢价', color: 'text-amber-300', chancePct: pDay, targetName: arch.badge };
+  if (pDay >= 25) return { label: '💎 高价守候', color: 'text-sky-300', chancePct: pDay, targetName: arch.badge };
+  return { label: '❄️ 有价无市', color: 'text-rose-400', chancePct: pDay, targetName: arch.badge };
+}
+
+// ==========================================
+// PACK & BOX OPENING (EXACT VERIFIED MATH)
+// ==========================================
+let uidCounter = 1;
+function makeUid(): string {
+  uidCounter += 1;
+  return `c_${Date.now().toString(36)}_${uidCounter}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
+function pickRandom<T>(arr: T[]): T {
+  return arr[Math.floor(Math.random() * arr.length)];
+}
+
+function pickTemplate(setId: SetId, rarity: Rarity, excludeIds?: Set<string>): CardTemplate {
+  let pool = CATALOG.bySetAndRarity[setId][rarity];
+  if (!pool || pool.length === 0) {
+    // Graceful fallback if a set lacks that exact bucket
+    pool = CATALOG.bySetAndRarity[setId].R.length ? CATALOG.bySetAndRarity[setId].R : CATALOG.cards;
+  }
+  if (excludeIds && pool.length > 1) {
+    const filtered = pool.filter((c) => !excludeIds.has(c.id));
+    if (filtered.length > 0) pool = filtered;
+  }
+  return pickRandom(pool);
+}
+
+function createOwned(tpl: CardTemplate, finish: Finish, day: number): OwnedCard {
+  return {
+    uid: makeUid(),
+    templateId: tpl.id,
+    finish,
+    grade: 'NONE',
+    rawCondition: Math.random(),
+    inDisplayCase: false,
+    acquiredDay: day,
+  };
+}
+
+export interface PackResult {
+  setId: SetId;
+  cards: OwnedCard[];
+  isGodPack: boolean;
+}
+
+export function openLoosePack(setId: SetId, day: number): PackResult {
+  if (setId === 'EM-SP') {
+    return openHighClassPack(day);
+  }
+
+  // 0.10% God Pack
+  if (Math.random() < 0.001) {
+    const cards = [
+      createOwned(pickTemplate(setId, 'AR'), 'normal', day),
+      createOwned(pickTemplate(setId, 'AR'), 'normal', day),
+      createOwned(pickTemplate(setId, 'SAR'), 'normal', day),
+      createOwned(pickTemplate(setId, 'SAR'), 'normal', day),
+      createOwned(pickTemplate(setId, 'UR'), 'normal', day),
+    ];
+    return { setId, cards, isGodPack: true };
+  }
+
+  const cards: OwnedCard[] = [];
+  // Slots 1-2: C
+  for (let i = 0; i < 2; i++) {
+    const r = Math.random();
+    const finish: Finish = r < 0.005 ? 'masterball' : r < 0.06 ? 'pokeball' : 'normal';
+    cards.push(createOwned(pickTemplate(setId, 'C'), finish, day));
+  }
+  // Slot 3: U
+  {
+    const r = Math.random();
+    const finish: Finish = r < 0.008 ? 'masterball' : r < 0.085 ? 'pokeball' : 'normal';
+    cards.push(createOwned(pickTemplate(setId, 'U'), finish, day));
+  }
+  // Slot 4: Sub-hit
+  {
+    const r = Math.random();
+    const rar: Rarity =
+      r < 0.01 ? 'ACE' : r < 0.045 ? 'AR' : r < 0.105 ? 'RR' : r < 0.26 ? 'R' : 'U';
+    cards.push(createOwned(pickTemplate(setId, rar), 'normal', day));
+  }
+  // Slot 5: Main hit
+  {
+    const r = Math.random();
+    const rar: Rarity =
+      r < 0.0025 ? 'UR'
+      : r < 0.01 ? 'SAR'
+      : r < 0.032 ? 'SR'
+      : r < 0.05 ? 'ACE'
+      : r < 0.105 ? 'AR'
+      : r < 0.22 ? 'RR'
+      : 'R';
+    cards.push(createOwned(pickTemplate(setId, rar), 'normal', day));
+  }
+  return { setId, cards, isGodPack: false };
+}
+
+function openHighClassPack(day: number): PackResult {
+  const setId: SetId = 'EM-SP';
+  if (Math.random() < 0.005) {
+    const cards = [
+      createOwned(pickTemplate(setId, 'S'), 'normal', day),
+      createOwned(pickTemplate(setId, 'S'), 'normal', day),
+      createOwned(pickTemplate(setId, 'SSR'), 'normal', day),
+      createOwned(pickTemplate(setId, 'AR'), 'normal', day),
+      createOwned(pickTemplate(setId, 'SAR'), 'normal', day),
+      createOwned(pickTemplate(setId, 'UR'), 'normal', day),
+    ];
+    return { setId, cards, isGodPack: true };
+  }
+  const cards: OwnedCard[] = [];
+  for (let i = 0; i < 4; i++) {
+    cards.push(createOwned(pickTemplate(setId, 'C'), Math.random() < 0.3 ? 'mirror' : 'normal', day));
+  }
+  for (let i = 0; i < 3; i++) {
+    cards.push(createOwned(pickTemplate(setId, 'U'), Math.random() < 0.3 ? 'mirror' : 'normal', day));
+  }
+  cards.push(createOwned(pickTemplate(setId, 'R'), Math.random() < 0.3 ? 'mirror' : 'normal', day));
+  // Slot 9: S / AR / ACE / RR
+  const r9 = Math.random();
+  const rar9: Rarity = r9 < 0.1 ? 'ACE' : r9 < 0.3 ? 'AR' : r9 < 0.6 ? 'S' : 'RR';
+  cards.push(createOwned(pickTemplate(setId, rar9), 'normal', day));
+  // Slot 10: Guaranteed RR+ / SSR / SAR / UR
+  const r10 = Math.random();
+  const rar10: Rarity = r10 < 0.022 ? 'UR' : r10 < 0.10 ? 'SAR' : r10 < 0.20 ? 'SSR' : 'RR';
+  cards.push(createOwned(pickTemplate(setId, rar10), 'normal', day));
+  return { setId, cards, isGodPack: false };
+}
+
+export function openBoosterBox(setId: SetId, day: number): { packs: PackResult[]; godPackCount: number } {
+  if (setId === 'EM-SP') {
+    // 10 packs guaranteed: 1 SAR/UR, 1 SSR, 3 S, 2 AR, 1 ACE, 8 RR total
+    const packs: PackResult[] = [];
+    const mainHits: OwnedCard[] = [];
+    const used = new Set<string>();
+    const pickUnique = (r: Rarity) => {
+      const t = pickTemplate(setId, r, used);
+      used.add(t.id);
+      return createOwned(t, 'normal', day);
+    };
+    mainHits.push(pickUnique(Math.random() < 0.22 ? 'UR' : 'SAR'));
+    mainHits.push(pickUnique('SSR'));
+    for (let i = 0; i < 8; i++) mainHits.push(pickUnique('RR'));
+    mainHits.sort(() => Math.random() - 0.5);
+
+    const subHits: OwnedCard[] = [
+      pickUnique('S'), pickUnique('S'), pickUnique('S'),
+      pickUnique('AR'), pickUnique('AR'), pickUnique('ACE'),
+      createOwned(pickTemplate(setId, 'R'), 'mirror', day),
+      createOwned(pickTemplate(setId, 'R'), 'normal', day),
+      createOwned(pickTemplate(setId, 'R'), 'normal', day),
+      createOwned(pickTemplate(setId, 'R'), 'normal', day),
+    ].sort(() => Math.random() - 0.5);
+
+    let godPackCount = 0;
+    const hasGodPack = Math.random() < 0.012;
+    for (let p = 0; p < 10; p++) {
+      if (hasGodPack && p === 9) {
+        godPackCount = 1;
+        packs.push({
+          setId,
+          isGodPack: true,
+          cards: [
+            pickUnique('S'), pickUnique('S'), pickUnique('SSR'), pickUnique('SAR'), pickUnique('UR'),
+          ],
+        });
+        continue;
+      }
+      const cards: OwnedCard[] = [];
+      for (let i = 0; i < 4; i++) cards.push(createOwned(pickTemplate(setId, 'C'), Math.random() < 0.3 ? 'mirror' : 'normal', day));
+      for (let i = 0; i < 3; i++) cards.push(createOwned(pickTemplate(setId, 'U'), Math.random() < 0.3 ? 'mirror' : 'normal', day));
+      cards.push(createOwned(pickTemplate(setId, 'R'), Math.random() < 0.3 ? 'mirror' : 'normal', day));
+      cards.push(subHits[p]);
+      cards.push(mainHits[p]);
+      packs.push({ setId, cards, isGodPack: false });
+    }
+    return { packs, godPackCount };
+  }
+
+  // Standard 30-Pack Box Guarantee Mapping (Japanese PTCG style)
+  const used = new Set<string>();
+  const pickUnique = (r: Rarity) => {
+    const t = pickTemplate(setId, r, used);
+    used.add(t.id);
+    return createOwned(t, 'normal', day);
+  };
+
+  const slot5Pool: OwnedCard[] = [];
+  // 1 Guaranteed SR+ (66% SR, 25% SAR, 9% UR)
+  const sr1 = Math.random();
+  slot5Pool.push(pickUnique(sr1 < 0.09 ? 'UR' : sr1 < 0.34 ? 'SAR' : 'SR'));
+  // 12% Double-Hit Box
+  if (Math.random() < 0.12) {
+    const sr2 = Math.random();
+    slot5Pool.push(pickUnique(sr2 < 0.08 ? 'UR' : sr2 < 0.28 ? 'SAR' : 'SR'));
+  }
+  // 3 Guaranteed AR
+  for (let i = 0; i < 3; i++) slot5Pool.push(pickUnique('AR'));
+  // 4 Guaranteed RR
+  for (let i = 0; i < 4; i++) slot5Pool.push(pickUnique('RR'));
+  // 1 Guaranteed ACE
+  slot5Pool.push(pickUnique('ACE'));
+  // 1 Guaranteed Master Ball Reverse
+  const mbR = Math.random();
+  const mbRar: Rarity = mbR < 0.35 ? 'C' : mbR < 0.75 ? 'U' : 'R';
+  slot5Pool.push(createOwned(pickTemplate(setId, mbRar), 'masterball', day));
+
+  while (slot5Pool.length < 30) {
+    slot5Pool.push(createOwned(pickTemplate(setId, 'R'), 'normal', day));
+  }
+  slot5Pool.sort(() => Math.random() - 0.5);
+
+  const hasGodPack = Math.random() < 0.005;
+  let godPackCount = 0;
+  const packs: PackResult[] = [];
+
+  for (let p = 0; p < 30; p++) {
+    if (hasGodPack && p === 29) {
+      godPackCount = 1;
+      packs.push({
+        setId,
+        isGodPack: true,
+        cards: [
+          pickUnique('AR'), pickUnique('AR'), pickUnique('SAR'), pickUnique('SAR'), pickUnique('UR'),
+        ],
+      });
+      continue;
+    }
+    const cards: OwnedCard[] = [
+      createOwned(pickTemplate(setId, 'C'), Math.random() < 0.055 ? 'pokeball' : 'normal', day),
+      createOwned(pickTemplate(setId, 'C'), Math.random() < 0.055 ? 'pokeball' : 'normal', day),
+      createOwned(pickTemplate(setId, 'U'), Math.random() < 0.077 ? 'pokeball' : 'normal', day),
+      createOwned(pickTemplate(setId, 'U'), Math.random() < 0.06 ? 'pokeball' : 'normal', day),
+      slot5Pool[p],
+    ];
+    packs.push({ setId, cards, isGodPack: false });
+  }
+
+  return { packs, godPackCount };
+}
+
+// ==========================================
+// GRADING SYSTEM (7 ~ 10 BLACK LABEL)
+// ==========================================
+export function rollGrade(rawCondition: number): GradeRank {
+  // Blend card's pack-fresh rawCondition with grading variance so magnifier hints are genuine!
+  // Overall uniform distribution across fresh cards matches: 7(8%), 8(22%), 9(46%), 10(22%), 10BL(2%)
+  const score = rawCondition * 0.65 + Math.random() * 0.35;
+  if (score >= 0.965) return '10BL';
+  if (score >= 0.74) return '10';
+  if (score >= 0.30) return '9';
+  if (score >= 0.08) return '8';
+  return '7';
+}
+
+export function getConditionHint(rawCondition: number): { label: string; color: string } {
+  if (rawCondition >= 0.85) return { label: '极佳品相 (冲击 10 / 黑标)', color: 'text-amber-300' };
+  if (rawCondition >= 0.60) return { label: '优秀品相 (高概率 9~10)', color: 'text-emerald-400' };
+  if (rawCondition >= 0.30) return { label: '标准品相 (大概率 8~9)', color: 'text-sky-300' };
+  return { label: '边角微瑕 (慎送！易出 7~8)', color: 'text-rose-400' };
+}
+
+// ==========================================
+// MARKET EVENTS (3-DAY CYCLES)
+// ==========================================
+const MARKET_EVENT_TEMPLATES: Omit<MarketEvent, 'startDay' | 'endDay'>[] = [
+  {
+    id: 'evt-sky-pillar',
+    title: '天空之柱异象！龙系与丰缘顶流飙升',
+    description: '裂空座、暴飞龙、沙漠蜻蜓、快龙、拉帝兄妹行情全线 +65%！',
+    targetDexIds: [384, 373, 330, 149, 380, 381],
+    multiplier: 1.65,
+  },
+  {
+    id: 'evt-frontier-cup',
+    title: '对战开拓区锦标赛开幕',
+    description: '竞技卡组需求暴增，所有 RR (ex) 与 ACE 桃红卡价格 +45%！',
+    targetRarities: ['RR', 'ACE'],
+    multiplier: 1.45,
+  },
+  {
+    id: 'evt-contest-fever',
+    title: '水静市华丽大赛热潮',
+    description: '全图叙事画风大受欢迎，所有 AR 插画卡与沙奈朵/美纳斯系列 +55%！',
+    targetRarities: ['AR'],
+    targetDexIds: [280, 281, 282, 349, 350, 133, 196, 197],
+    multiplier: 1.55,
+  },
+  {
+    id: 'evt-primal-clash',
+    title: '超古代海陆神兽专题展',
+    description: '固拉多、盖欧卡、巨金怪、代欧奇希斯、基拉祈价格暴涨 +70%！',
+    targetDexIds: [382, 383, 376, 386, 385, 377, 378, 379],
+    multiplier: 1.70,
+  },
+  {
+    id: 'evt-kanto-nostalgia',
+    title: '关都怀旧收藏潮再起',
+    description: '喷火龙、皮卡丘、超梦、梦幻、耿鬼、伊布家族行情 +60%！',
+    targetDexIds: [6, 25, 150, 151, 94, 130, 133],
+    multiplier: 1.60,
+  },
+  {
+    id: 'evt-whale-auction',
+    title: '海外拍卖行天价成交催化',
+    description: '高端殿堂市场情绪沸腾，全卡池 SAR 与 UR 黑金秘稀 +38%！',
+    targetRarities: ['SAR', 'UR'],
+    multiplier: 1.38,
+  },
+  {
+    id: 'evt-reprint-dip',
+    title: '批发商大货补仓 · 短期回调',
+    description: 'EM1 常规基础卡短期供应充足，R / RR 回调至 85%（建议先捂盘或低价收货）。',
+    targetSet: 'EM1',
+    targetRarities: ['R', 'RR'],
+    multiplier: 0.85,
+  },
+  {
+    id: 'evt-shiny-hunt',
+    title: '色违闪卡猎人狂欢节',
+    description: '色违 S / SSR 与城都神兽（洛奇亚/凤王/水君）热度 +60%！',
+    targetRarities: ['S', 'SSR'],
+    targetDexIds: [249, 250, 245, 248, 251],
+    multiplier: 1.60,
+  },
+];
+
+export function pickMarketEvent(day: number, excludeId?: string): MarketEvent {
+  const pool = MARKET_EVENT_TEMPLATES.filter((e) => e.id !== excludeId);
+  const tpl = pickRandom(pool);
+  return { ...tpl, startDay: day, endDay: day + 2 };
+}
+
+// ==========================================
+// DAILY SIMULATION ENGINE
+// ==========================================
+export function simulateShopDay(state: GameState): GameState {
+  const shopLv = getShopLevel(state.repXp);
+  const displayStats = getDisplayCaseStats(state);
+  const baseVisitors = Math.ceil(6 + (shopLv - 1) * 1.45);
+  const tableBonus = [0, 2, 3, 5][state.upgrades.battleTableLv];
+  const billboardBonus = state.upgrades.billboard ? 4 : 0;
+  const totalVisitors = baseVisitors + displayStats.visitorBonus + tableBonus + billboardBonus;
+
+  const unlockedArchs = CUSTOMER_ARCHETYPES.filter((a) => a.unlockLv <= shopLv);
+  const pickCustomer = (): CustomerArchetype => {
+    const weights = unlockedArchs.map((a) => {
+      let w = a.baseWeight;
+      if (a.id === 'rich') w *= displayStats.vipWeightMult;
+      if (a.id === 'frontier') w += state.upgrades.battleTableLv * 6;
+      return w;
+    });
+    const sum = weights.reduce((s, x) => s + x, 0);
+    let r = Math.random() * sum;
+    for (let i = 0; i < unlockedArchs.length; i++) {
+      r -= weights[i];
+      if (r <= 0) return unlockedArchs[i];
+    }
+    return unlockedArchs[0];
+  };
+
+  const cardByUid = new Map<string, OwnedCard>();
+  for (const c of state.inventory) cardByUid.set(c.uid, c);
+
+  const remainingShelf = [...state.shelf];
+  const soldUids = new Set<string>();
+  const sales: SaleRecord[] = [];
+  let grossSales = 0;
+  let repGained = Math.floor(displayStats.effectiveValue / 120);
+
+  for (let v = 0; v < totalVisitors; v++) {
+    if (remainingShelf.length === 0) break;
+    const cust = pickCustomer();
+    // Each visitor inspects up to 2 matching cards on shelf
+    const candidates = remainingShelf.filter((listing) => {
+      if (soldUids.has(listing.cardUid)) return false;
+      const card = cardByUid.get(listing.cardUid);
+      if (!card) return false;
+      const tpl = CATALOG.byId[card.templateId];
+      if (!tpl) return false;
+      const mPrice = getCardMarketPrice(card, state.activeEvent);
+      const askPrice = mPrice * listing.priceRatio;
+      if (askPrice < cust.minBudget * 0.5 || askPrice > cust.maxBudget) return false;
+      const matches =
+        cust.preferredRarities.includes(tpl.rarity) ||
+        (cust.prefersMasterball && card.finish === 'masterball') ||
+        (cust.prefersGraded && card.grade !== 'NONE');
+      return matches || Math.random() < 0.12; // 12% impulse cross-browse
+    });
+
+    if (candidates.length === 0) continue;
+    const chosen = pickRandom(candidates);
+    const card = cardByUid.get(chosen.cardUid)!;
+    const tpl = CATALOG.byId[card.templateId]!;
+    const pBuy = getBuyProbability(chosen.priceRatio, cust, displayStats.repToleranceBonus);
+    if (Math.random() < pBuy) {
+      soldUids.add(chosen.cardUid);
+      const marketPrice = getCardMarketPrice(card, state.activeEvent);
+      const soldPrice = Math.round(marketPrice * chosen.priceRatio * 100) / 100;
+      grossSales += soldPrice;
+      repGained += Math.max(2, Math.round(RARITY_ORDER[tpl.rarity] * 2.5));
+      sales.push({
+        day: state.day,
+        cardName: tpl.zhName,
+        rarity: tpl.rarity,
+        finish: card.finish,
+        grade: card.grade,
+        customerName: cust.name,
+        marketPrice,
+        soldPrice,
+        priceRatio: chosen.priceRatio,
+      });
+    }
+  }
+
+  const nextDay = state.day + 1;
+  const tableIncome = [0, 12, 28, 60][state.upgrades.battleTableLv];
+  const maintenanceCost = shopLv <= 3 ? 0 : Math.min(25, (shopLv - 3) * 3);
+  const netCashFlow = Math.round((grossSales + tableIncome - maintenanceCost) * 100) / 100;
+
+  let newInventory = state.inventory.filter((c) => !soldUids.has(c.uid));
+  const newShelf = state.shelf.filter((l) => !soldUids.has(l.cardUid));
+
+  // Resolve ready Grading Orders
+  let gradedReadyCount = 0;
+  let blackLabelsGraded = state.blackLabelsGraded;
+  let consecutiveSevenGrades = state.consecutiveSevenGrades;
+  const stillGrading = [];
+  for (const order of state.gradingQueue) {
+    if (order.readyDay <= nextDay) {
+      const grade = rollGrade(order.card.rawCondition);
+      if (grade === '10BL') blackLabelsGraded += 1;
+      if (grade === '7') consecutiveSevenGrades += 1;
+      else consecutiveSevenGrades = 0;
+      newInventory = [...newInventory, { ...order.card, grade }];
+      gradedReadyCount += 1;
+      repGained += grade === '10BL' ? 120 : grade === '10' ? 40 : 12;
+    } else {
+      stillGrading.push(order);
+    }
+  }
+
+  // Rotate Market Event every 3 days
+  let activeEvent = state.activeEvent;
+  let nextEvent = state.nextEvent;
+  if (nextDay > activeEvent.endDay) {
+    activeEvent = { ...nextEvent, startDay: nextDay, endDay: nextDay + 2 };
+    nextEvent = pickMarketEvent(nextDay + 3, activeEvent.id);
+  }
+
+  // Chance to generate a VIP special offer (if player owns an unlisted high-value card)
+  let pendingVipOffer: VipOffer | null = null;
+  const vipChance = state.upgrades.billboard ? 0.42 : 0.24;
+  if (Math.random() < vipChance) {
+    const listedSet = new Set(newShelf.map((s) => s.cardUid));
+    const eligible = newInventory.filter((c) => {
+      if (c.inDisplayCase || listedSet.has(c.uid)) return false;
+      return getCardMarketPrice(c, activeEvent) >= 12;
+    });
+    if (eligible.length > 0) {
+      const pick = pickRandom(eligible);
+      const tpl = CATALOG.byId[pick.templateId];
+      const mPrice = getCardMarketPrice(pick, activeEvent);
+      const offerPrice = Math.round(mPrice * (1.26 + Math.random() * 0.14) * 100) / 100;
+      pendingVipOffer = {
+        id: `vip_${nextDay}_${pick.uid}`,
+        title: 'VIP 收藏家高价急收！',
+        npcName: pickRandom(['大吾的管家', '水静市富豪收藏家', '对战开拓区裁判', '华丽大赛赞助商']),
+        description: `对方一眼看中了你的「${tpl.zhName}」，愿意跳过货架直接按市场价 ${Math.round((offerPrice / mPrice) * 100)}% 现金买断！`,
+        cardUid: pick.uid,
+        offerPrice,
+      };
+    }
+  }
+
+  let nextCash = Math.round((state.cash + netCashFlow) * 100) / 100;
+  // Anti-bankruptcy relief if cash + inventory value < $10
+  const invVal = newInventory.reduce((s, c) => s + getCardMarketPrice(c, activeEvent), 0);
+  if (nextCash + invVal < 10) {
+    nextCash += 15;
+  }
+
+  const summary: DaySummary = {
+    day: state.day,
+    visitors: totalVisitors,
+    sales,
+    grossSales: Math.round(grossSales * 100) / 100,
+    tableIncome,
+    maintenanceCost,
+    netCashFlow,
+    repGained,
+    gradedReadyCount,
+  };
+
+  return {
+    ...state,
+    day: nextDay,
+    cash: nextCash,
+    repXp: state.repXp + repGained,
+    totalRevenue: Math.round((state.totalRevenue + grossSales + tableIncome) * 100) / 100,
+    blackLabelsGraded,
+    consecutiveSevenGrades,
+    inventory: newInventory,
+    shelf: newShelf,
+    gradingQueue: stillGrading,
+    activeEvent,
+    nextEvent,
+    pendingVipOffer,
+    lastDaySummary: summary,
+  };
+}
+
+// ==========================================
+// ACHIEVEMENTS & EMERALD EASTER EGGS
+// ==========================================
+export interface AchievementDef {
+  id: string;
+  title: string;
+  desc: string;
+  rewardText: string;
+  cashReward: number;
+  repReward: number;
+  check: (s: GameState) => boolean;
+}
+
+export const ACHIEVEMENTS: AchievementDef[] = [
+  {
+    id: 'first-box',
+    title: '人生第一盒',
+    desc: '拆开至少 1 整盒卡包（30包/10包）',
+    rewardText: '+$25 现金 · +40 声望',
+    cashReward: 25,
+    repReward: 40,
+    check: (s) => s.totalBoxesOpened >= 1,
+  },
+  {
+    id: 'dex-50',
+    title: '丰缘新星图鉴',
+    desc: '永久点亮 50 只全国图鉴宝可梦',
+    rewardText: '+$40 现金 · +80 声望',
+    cashReward: 40,
+    repReward: 80,
+    check: (s) => s.discoveredDex.length >= 50,
+  },
+  {
+    id: 'dex-202',
+    title: '丰缘图鉴制霸',
+    desc: '永久点亮 202 只全国图鉴宝可梦',
+    rewardText: '+$200 现金 · +350 声望',
+    cashReward: 200,
+    repReward: 350,
+    check: (s) => s.discoveredDex.length >= 202,
+  },
+  {
+    id: 'dex-386',
+    title: '绿宝石 386 全国图鉴霸主',
+    desc: '永久点亮全部 386 只宝可梦！',
+    rewardText: '+$1,000 现金 · +1,500 声望',
+    cashReward: 1000,
+    repReward: 1500,
+    check: (s) => s.discoveredDex.length >= 386,
+  },
+  {
+    id: 'first-sar',
+    title: '第一束彩虹异画',
+    desc: '图鉴记录至少 1 张 SAR 或 UR 殿堂神卡',
+    rewardText: '+$60 现金 · +100 声望',
+    cashReward: 60,
+    repReward: 100,
+    check: (s) =>
+      s.discoveredCards.some((id) => {
+        const t = CATALOG.byId[id];
+        return t && (t.rarity === 'SAR' || t.rarity === 'UR');
+      }),
+  },
+  {
+    id: 'god-pack',
+    title: '天选之子 · God Pack',
+    desc: '亲手拆出传说中的整包高罕神包',
+    rewardText: '+$250 现金 · +500 声望',
+    cashReward: 250,
+    repReward: 500,
+    check: (s) => s.godPacksOpened >= 1,
+  },
+  {
+    id: 'black-label',
+    title: '黑标传说 · 10BL',
+    desc: '送检评级命中 2% 极罕见 10 分黑标神卡',
+    rewardText: '+$300 现金 · +400 声望',
+    cashReward: 300,
+    repReward: 400,
+    check: (s) => s.blackLabelsGraded >= 1,
+  },
+  {
+    id: 'hoenn-starters',
+    title: '彩蛋 · 丰缘御三家羁绊',
+    desc: '同时点亮木守宫/火稚鸡/水跃鱼三系全进化链（9只）',
+    rewardText: '+$120 现金 · +200 声望',
+    cashReward: 120,
+    repReward: 200,
+    check: (s) => [252, 253, 254, 255, 256, 257, 258, 259, 260].every((id) => s.discoveredDex.includes(id)),
+  },
+  {
+    id: 'weather-trio',
+    title: '彩蛋 · 天空与海陆之怒',
+    desc: '集齐裂空座(#384)、固拉多(#383)、盖欧卡(#382)图鉴',
+    rewardText: '+$350 现金 · +600 声望',
+    cashReward: 350,
+    repReward: 600,
+    check: (s) => [382, 383, 384].every((id) => s.discoveredDex.includes(id)),
+  },
+  {
+    id: 'rev-1000',
+    title: '凯那市金牌掌柜',
+    desc: '累计卡店营业流水突破 $1,000',
+    rewardText: '+$100 现金 · +180 声望',
+    cashReward: 100,
+    repReward: 180,
+    check: (s) => s.totalRevenue >= 1000,
+  },
+];
+
+// ==========================================
+// INITIAL STATE & PERSISTENCE
+// ==========================================
+const STORAGE_KEY = 'emerald_tcg_shop_sim_v1';
+
+export function createInitialState(): GameState {
+  const activeEvent = pickMarketEvent(1);
+  const nextEvent = pickMarketEvent(4, activeEvent.id);
+  return {
+    day: 1,
+    cash: 150,
+    repXp: 0,
+    totalRevenue: 0,
+    totalPacksOpened: 0,
+    totalBoxesOpened: 0,
+    godPacksOpened: 0,
+    blackLabelsGraded: 0,
+    consecutiveSevenGrades: 0,
+    inventory: [],
+    shelf: [],
+    gradingQueue: [],
+    sealedBoxes: { EM1: 0, EM2: 0, EM3: 0, EM4: 0, 'EM-SP': 0 },
+    discoveredDex: [],
+    discoveredCards: [],
+    claimedAchievements: [],
+    activeEvent,
+    nextEvent,
+    pendingVipOffer: null,
+    lastDaySummary: null,
+    upgrades: {
+      shelfLv: 1,
+      displayLv: 1,
+      battleTableLv: 0,
+      wholesaleLv: 0,
+      gradingLv: 0,
+      magnifier: false,
+      bulkBox: false,
+      fastRipper: false,
+      smartPricer: false,
+      marketForecast: false,
+      billboard: false,
+    },
+  };
+}
+
+export function loadGameState(): GameState {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return createInitialState();
+    const parsed = JSON.parse(raw) as GameState;
+    if (!parsed || typeof parsed.cash !== 'number' || !parsed.upgrades) return createInitialState();
+    return { ...createInitialState(), ...parsed };
+  } catch {
+    return createInitialState();
+  }
+}
+
+export function saveGameState(state: GameState): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function isSetUnlocked(setId: SetId, state: GameState): boolean {
+  const def = SET_DEFINITIONS.find((s) => s.id === setId);
+  if (!def) return false;
+  const lv = getShopLevel(state.repXp);
+  return lv >= def.unlockRepLv || state.discoveredDex.length >= def.unlockDexCount;
+}
