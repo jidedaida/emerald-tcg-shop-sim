@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { CardTemplate, Finish, GradeRank, Rarity } from '../types';
 import { tcgdexImg } from '../data/catalog';
 import { FINISH_LABELS } from '../engine/economy';
@@ -8,6 +8,7 @@ interface Props {
   finish?: Finish;
   grade?: GradeRank;
   price?: number;
+  countBadge?: number;
   compact?: boolean;
   disableTilt?: boolean;
   onInspect3D?: () => void;
@@ -44,7 +45,7 @@ function getRarityFoilOverlay(rarity: Rarity): { className: string; opacity: num
   switch (rarity) {
     case 'C':
     case 'U':
-      return null; // Matte cardstock paper unless Reverse/PokéBall/MasterBall finish!
+      return null;
     case 'R':
       return { className: 'holo-tier-r', opacity: 0.44 };
     case 'RR':
@@ -66,34 +67,70 @@ function getRarityFoilOverlay(rarity: Rarity): { className: string; opacity: num
   }
 }
 
-export const CardTile: React.FC<Props> = ({
+export const CardTile: React.FC<Props> = React.memo(({
   card,
   finish = 'normal',
   grade = 'NONE',
   price,
+  countBadge,
   compact = false,
   disableTilt = false,
   onInspect3D,
   footer,
 }) => {
-  const [tilt, setTilt] = useState({ rx: 0, ry: 0, mx: 50, my: 50, active: false });
   const [imgErr, setImgErr] = useState(false);
+  const innerRef = useRef<HTMLDivElement>(null);
+  const subjectRef = useRef<HTMLImageElement>(null);
+  const rafRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setImgErr(false);
+  }, [card.id]);
+
+  useEffect(() => {
+    return () => {
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+    };
+  }, []);
 
   const rarityFoil = getRarityFoilOverlay(card.rarity);
   const hasAnyHolo = Boolean(rarityFoil) || finish !== 'normal';
 
+  const applyTilt = (rx: number, ry: number, mx: number, my: number, active: boolean) => {
+    const inner = innerRef.current;
+    if (!inner) return;
+    inner.style.transform = disableTilt ? '' : `rotateX(${rx}deg) rotateY(${ry}deg)`;
+    inner.style.setProperty('--mx', `${mx}%`);
+    inner.style.setProperty('--my', `${my}%`);
+    inner.style.setProperty('--o', active ? '1' : '0');
+    if (subjectRef.current) {
+      subjectRef.current.style.transform = `translate(${ry * 0.45}px, ${-rx * 0.45}px) scale(1.03)`;
+    }
+  };
+
   const onMove = (e: React.MouseEvent<HTMLDivElement>) => {
     if (disableTilt) return;
     const rect = e.currentTarget.getBoundingClientRect();
-    const nx = (e.clientX - rect.left) / rect.width;
-    const ny = (e.clientY - rect.top) / rect.height;
-    setTilt({
-      rx: -(ny - 0.5) * 18,
-      ry: (nx - 0.5) * 20,
-      mx: Math.round(nx * 100),
-      my: Math.round(ny * 100),
-      active: true,
+    const nx = (e.clientX - rect.left) / Math.max(1, rect.width);
+    const ny = (e.clientY - rect.top) / Math.max(1, rect.height);
+    const rx = -(ny - 0.5) * 18;
+    const ry = (nx - 0.5) * 20;
+    const mx = Math.round(nx * 100);
+    const my = Math.round(ny * 100);
+
+    if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+    rafRef.current = requestAnimationFrame(() => {
+      rafRef.current = null;
+      applyTilt(rx, ry, mx, my, true);
     });
+  };
+
+  const onLeave = () => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    applyTilt(0, 0, 50, 50, false);
   };
 
   return (
@@ -120,11 +157,12 @@ export const CardTile: React.FC<Props> = ({
       <div
         className="card-holo-wrap relative aspect-[2/3] w-full cursor-pointer select-none"
         onMouseMove={onMove}
-        onMouseLeave={() => setTilt({ rx: 0, ry: 0, mx: 50, my: 50, active: false })}
+        onMouseLeave={onLeave}
         onClick={onInspect3D}
         title={onInspect3D ? '点击进入 360° 自由旋转 3D 全息鉴赏' : undefined}
       >
         <div
+          ref={innerRef}
           className={`card-holo-inner relative h-full w-full overflow-hidden rounded-lg bg-slate-950 ${
             finish === 'masterball'
               ? 'ring-2 ring-fuchsia-400 shadow-lg shadow-fuchsia-500/40'
@@ -132,43 +170,46 @@ export const CardTile: React.FC<Props> = ({
               ? 'ring-1 ring-rose-300/80'
               : BORDER_GLOW[card.rarity] ?? 'ring-1 ring-slate-700'
           }`}
-          style={
-            {
-              transform: disableTilt ? undefined : `rotateX(${tilt.rx}deg) rotateY(${tilt.ry}deg)`,
-              '--mx': `${tilt.mx}%`,
-              '--my': `${tilt.my}%`,
-              '--o': tilt.active ? 1 : 0,
-            } as React.CSSProperties
-          }
         >
           {card.holoStudio ? (
-            <div className="relative h-full w-full">
+            compact ? (
               <img
-                src={`${card.holoStudio.basePath}/assets/background.png`}
+                src={`${card.holoStudio.basePath}/assets/preview.webp`}
                 alt={card.zhName}
                 draggable={false}
-                className="absolute inset-0 h-full w-full object-cover"
+                className="h-full w-full object-cover"
                 loading="lazy"
               />
-              <img
-                src={`${card.holoStudio.basePath}/assets/subject.png`}
-                alt={card.zhName}
-                draggable={false}
-                className="absolute inset-0 h-full w-full object-cover"
-                style={{
-                  transform: `translate(${tilt.ry * 0.45}px, ${-tilt.rx * 0.45}px) scale(1.03)`,
-                  transition: 'transform 0.14s ease-out',
-                }}
-                loading="lazy"
-              />
-              <img
-                src={`${card.holoStudio.basePath}/assets/text.png`}
-                alt={card.zhName}
-                draggable={false}
-                className="absolute inset-0 h-full w-full object-cover"
-                loading="lazy"
-              />
-            </div>
+            ) : (
+              <div className="relative h-full w-full">
+                <img
+                  src={`${card.holoStudio.basePath}/assets/background.webp`}
+                  alt={card.zhName}
+                  draggable={false}
+                  className="absolute inset-0 h-full w-full object-cover"
+                  loading="lazy"
+                />
+                <img
+                  ref={subjectRef}
+                  src={`${card.holoStudio.basePath}/assets/subject.webp`}
+                  alt={card.zhName}
+                  draggable={false}
+                  className="absolute inset-0 h-full w-full object-cover"
+                  style={{
+                    transform: 'scale(1.03)',
+                    transition: 'transform 0.14s ease-out',
+                  }}
+                  loading="lazy"
+                />
+                <img
+                  src={`${card.holoStudio.basePath}/assets/text.webp`}
+                  alt={card.zhName}
+                  draggable={false}
+                  className="absolute inset-0 h-full w-full object-cover"
+                  loading="lazy"
+                />
+              </div>
+            )
           ) : !imgErr ? (
             <img
               src={tcgdexImg(card.image, compact ? 'low' : 'high')}
@@ -230,6 +271,12 @@ export const CardTile: React.FC<Props> = ({
             )}
           </div>
 
+          {typeof countBadge === 'number' && countBadge > 1 && (
+            <span className="absolute top-1.5 right-1.5 rounded-full bg-slate-950/90 border border-emerald-400/60 px-2 py-0.5 font-mono text-[10px] font-black text-emerald-300 shadow">
+              ×{countBadge}
+            </span>
+          )}
+
           {card.holoStudio && (
             <span className="absolute right-1.5 bottom-1.5 rounded bg-black/75 px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-amber-300 backdrop-blur">
               3D HOLO
@@ -256,4 +303,4 @@ export const CardTile: React.FC<Props> = ({
       {footer && <div className="mt-2">{footer}</div>}
     </div>
   );
-};
+});

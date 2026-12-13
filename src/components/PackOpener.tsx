@@ -132,8 +132,47 @@ export const PackOpener: React.FC<Props> = ({
   // Fan-splay state (0 = tightly stacked face-down, 1 = fully fanned showing every back edge!)
   const [fanSpread, setFanSpread] = useState(0);
   const [hoveredFanIdx, setHoveredFanIdx] = useState<number | null>(null);
+  const [fanArenaWidth, setFanArenaWidth] = useState(760);
+  const fanArenaRef = useRef<HTMLDivElement>(null);
   const fanDragRef = useRef<{ startX: number; startSpread: number } | null>(null);
   const lastFanTickRef = useRef(0);
+  const timersRef = useRef<number[]>([]);
+
+  const scheduleTimer = useCallback((fn: () => void, ms: number) => {
+    const id = window.setTimeout(() => {
+      timersRef.current = timersRef.current.filter((t) => t !== id);
+      fn();
+    }, ms);
+    timersRef.current.push(id);
+    return id;
+  }, []);
+
+  const clearPendingTimers = useCallback(() => {
+    timersRef.current.forEach((id) => window.clearTimeout(id));
+    timersRef.current = [];
+  }, []);
+
+  useEffect(() => {
+    return () => clearPendingTimers();
+  }, [clearPendingTimers]);
+
+  useEffect(() => {
+    if (stage !== 'fan_peek') return;
+    const el = fanArenaRef.current;
+    if (!el) return;
+    const updateW = () => setFanArenaWidth(el.clientWidth || 760);
+    updateW();
+    const ro = new ResizeObserver(updateW);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [stage]);
+
+  const jumpToSummary = useCallback(() => {
+    clearPendingTimers();
+    setFlyOut(null);
+    setRevealShake(false);
+    setStage('summary');
+  }, [clearPendingTimers]);
 
   // Card stack reveal state
   const [cardIdx, setCardIdx] = useState(0);
@@ -251,12 +290,12 @@ export const PackOpener: React.FC<Props> = ({
     const isHigh = currentTpl.rarity === 'SR' || currentTpl.rarity === 'AR' || currentCard.finish === 'masterball';
     const isMid = currentTpl.rarity === 'RR' || currentTpl.rarity === 'ACE' || currentTpl.rarity === 'S';
 
-    window.setTimeout(() => {
+    scheduleTimer(() => {
       if (isJackpot) {
         packSfx.playRarityReveal('jackpot');
         setRevealShake(true);
         setHitBurstKey((k) => k + 1);
-        window.setTimeout(() => setRevealShake(false), 450);
+        scheduleTimer(() => setRevealShake(false), 450);
       } else if (isHigh) {
         packSfx.playRarityReveal('high');
         setHitBurstKey((k) => k + 1);
@@ -264,7 +303,7 @@ export const PackOpener: React.FC<Props> = ({
         packSfx.playRarityReveal('mid');
       }
     }, 140);
-  }, [isFlipped, currentCard, currentTpl]);
+  }, [isFlipped, currentCard, currentTpl, scheduleTimer]);
 
   // Flick the revealed card off the stack -> next card arrives FACE-DOWN!
   const flickCurrentCard = useCallback(
@@ -280,7 +319,7 @@ export const PackOpener: React.FC<Props> = ({
       setDragOffset({ x: 0, y: 0 });
       setIsDraggingCard(false);
 
-      window.setTimeout(() => {
+      scheduleTimer(() => {
         setFlyOut(null);
         if (cardIdx + 1 < revealDeck.length) {
           setCardIdx((i) => i + 1);
@@ -290,7 +329,7 @@ export const PackOpener: React.FC<Props> = ({
         }
       }, 240);
     },
-    [revealDeck.length, flyOut, isFlipped, flipCurrentCard, cardIdx]
+    [revealDeck.length, flyOut, isFlipped, flipCurrentCard, cardIdx, scheduleTimer]
   );
 
   // Keyboard shortcuts during revealing
@@ -372,7 +411,7 @@ export const PackOpener: React.FC<Props> = ({
   const currentExBgUrl =
     currentIsEx && currentTpl
       ? currentTpl.holoStudio
-        ? `${currentTpl.holoStudio.basePath}/assets/background.png`
+        ? `${currentTpl.holoStudio.basePath}/assets/background.webp`
         : tcgdexImg(currentTpl.image, 'high')
       : null;
   const currentIsJackpot =
@@ -453,7 +492,7 @@ export const PackOpener: React.FC<Props> = ({
             </button>
             {(stage === 'fan_peek' || stage === 'revealing') && (
               <button
-                onClick={() => setStage('summary')}
+                onClick={jumpToSummary}
                 className="flex cursor-pointer items-center gap-1 rounded-lg bg-amber-400/20 border border-amber-400/50 px-3 py-1 text-xs font-bold text-amber-200 hover:bg-amber-400/30"
               >
                 <FastForward className="h-3.5 w-3.5" />
@@ -516,6 +555,7 @@ export const PackOpener: React.FC<Props> = ({
 
             {/* Interactive Hand-Held Fan-Splay Deck Area */}
             <div
+              ref={fanArenaRef}
               onPointerDown={(e) => {
                 // Allow dragging horizontally anywhere on the fan arena to smoothly splay or close the fan!
                 if ((e.target as HTMLElement).closest('button')) return;
@@ -533,7 +573,7 @@ export const PackOpener: React.FC<Props> = ({
               onPointerCancel={() => {
                 fanDragRef.current = null;
               }}
-              className="relative flex h-[360px] w-full max-w-4xl cursor-ew-resize items-center justify-center touch-none"
+              className="relative flex h-[340px] sm:h-[360px] w-full max-w-4xl cursor-ew-resize items-center justify-center touch-none"
             >
               {revealDeck.map((card, i) => {
                 const tpl = CATALOG.byId[card.templateId];
@@ -542,13 +582,13 @@ export const PackOpener: React.FC<Props> = ({
                 const mid = (total - 1) / 2;
                 const rel = i - mid; // centered index
 
-                // Tight realistic fan geometry:
-                // - 5-card pack spreads wide enough to inspect generous right-side borders & embossed backs
-                // - 30-card box fans cleanly like the Bilibili screenshot so every single thin metallic/RGB/gold edge glints!
-                const maxTotalSpan = Math.min(540, total <= 10 ? total * 56 : 520);
+                // Responsive fan span so mobile viewports never clip outer cards!
+                const cardW = fanArenaWidth < 480 ? 154 : fanArenaWidth < 640 ? 178 : 205;
+                const safeViewportSpan = Math.max(120, fanArenaWidth - cardW - 24);
+                const maxTotalSpan = Math.min(safeViewportSpan, total <= 10 ? total * 56 : 520);
                 const stepX = total > 1 ? (maxTotalSpan / (total - 1)) * fanSpread : 0;
                 const tx = rel * stepX;
-                const maxAngle = total <= 10 ? 18 : 26;
+                const maxAngle = fanArenaWidth < 480 ? 14 : total <= 10 ? 18 : 26;
                 const rot = total > 1 ? (rel / Math.max(1, mid)) * maxAngle * fanSpread : 0;
                 const arcY = Math.abs(rel / Math.max(1, mid || 1)) * 22 * fanSpread;
                 const isHovered = hoveredFanIdx === i;
@@ -567,8 +607,9 @@ export const PackOpener: React.FC<Props> = ({
                         setStage('revealing');
                       }
                     }}
-                    className="absolute w-[178px] sm:w-[205px] transition-transform duration-150 ease-out"
+                    className="absolute transition-transform duration-150 ease-out"
                     style={{
+                      width: `${cardW}px`,
                       zIndex: isHovered ? 60 : i + 1,
                       transformOrigin: '50% 115%',
                       transform: `translate3d(${tx}px, ${arcY + (isHovered ? -26 : 0)}px, 0) rotate(${rot}deg) scale(${
@@ -621,7 +662,7 @@ export const PackOpener: React.FC<Props> = ({
                   逐张翻面揭晓 ({revealDeck.length} 张)
                 </button>
                 <button
-                  onClick={() => setStage('summary')}
+                  onClick={jumpToSummary}
                   className="flex cursor-pointer items-center gap-2 rounded-xl border border-amber-400/50 bg-amber-400/15 px-6 py-2.5 text-sm font-black text-amber-200 hover:bg-amber-400/25"
                 >
                   <FastForward className="h-4 w-4" />
@@ -885,3 +926,5 @@ export const PackOpener: React.FC<Props> = ({
     </div>
   );
 };
+
+export default PackOpener;

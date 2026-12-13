@@ -4,7 +4,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { Hand, Scissors } from 'lucide-react';
 import type { SetDefinition } from '../data/catalog';
 import { packSfx } from '../utils/sfx';
-import { CARD_BACK_IMAGE, loadOfficialCardBackTexture } from './CardBack';
+import { loadOfficialCardBackTexture } from './CardBack';
 
 interface Props {
   setDef: SetDefinition;
@@ -345,6 +345,10 @@ export const ThreeBoosterPack: React.FC<Props> = ({
   const mountRef = useRef<HTMLDivElement>(null);
   const [ripProgress, setRipProgress] = useState(0);
   const [bursting, setBursting] = useState(false);
+  const [tearTrackStyle, setTearTrackStyle] = useState<{ topPct: number; widthPx: number }>({
+    topPct: 19,
+    widthPx: 240,
+  });
 
   const ripRef = useRef(0);
   const burstingRef = useRef(false);
@@ -384,7 +388,9 @@ export const ThreeBoosterPack: React.FC<Props> = ({
 
     // Realistic studio reflections for aluminum foil sheen!
     const pmrem = new THREE.PMREMGenerator(renderer);
-    const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    const roomEnv = new RoomEnvironment();
+    const envTex = pmrem.fromScene(roomEnv, 0.04).texture;
+    roomEnv.dispose();
     scene.environment = envTex;
 
     // 3-point dramatic studio lighting
@@ -437,7 +443,6 @@ export const ThreeBoosterPack: React.FC<Props> = ({
 
     // 3D Face-Down Card Stack tucked INSIDE the booster pack (rises out when burst triggers!)
     const cardBackTex = loadOfficialCardBackTexture(8, true);
-    void CARD_BACK_IMAGE;
     const innerStackGroup = new THREE.Group();
     const cardBackMat = new THREE.MeshPhysicalMaterial({
       map: cardBackTex,
@@ -451,7 +456,8 @@ export const ThreeBoosterPack: React.FC<Props> = ({
       roughness: 0.2,
     });
     const stackMats = [cardEdgeMat, cardEdgeMat, cardEdgeMat, cardEdgeMat, cardBackMat, cardBackMat];
-    const innerStackMesh = new THREE.Mesh(new THREE.BoxGeometry(2.15, 3.22, 0.055), stackMats);
+    const innerStackGeo = new THREE.BoxGeometry(2.15, 3.22, 0.055);
+    const innerStackMesh = new THREE.Mesh(innerStackGeo, stackMats);
     innerStackGroup.add(innerStackMesh);
     innerStackGroup.position.set(0, -0.22, 0);
     innerStackGroup.visible = false;
@@ -497,15 +503,28 @@ export const ThreeBoosterPack: React.FC<Props> = ({
       }
     };
 
+    let loadedColorTex: THREE.CanvasTexture | null = null;
+    let loadedRoughTex: THREE.CanvasTexture | null = null;
+
     // Load pack print texture asynchronously
     buildPackTextures(setDef, isBox, packCount).then(({ colorTex, roughTex }) => {
-      if (disposed) return;
+      if (disposed) {
+        colorTex.dispose();
+        roughTex.dispose();
+        return;
+      }
+      loadedColorTex = colorTex;
+      loadedRoughTex = roughTex;
       foilMat.map = colorTex;
       foilMat.roughnessMap = roughTex;
       foilMat.bumpMap = roughTex;
       foilMat.bumpScale = 0.015;
       foilMat.needsUpdate = true;
     });
+
+    const tearWorldY = (TEAR_V - 0.5) * PACK_H;
+    const leftSeamVec = new THREE.Vector3();
+    const rightSeamVec = new THREE.Vector3();
 
     const resize = () => {
       if (!container) return;
@@ -514,20 +533,27 @@ export const ThreeBoosterPack: React.FC<Props> = ({
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
+
+      // Project the 3D tear seam endpoints to 2D CSS coords so the drag track stays pixel-aligned
+      leftSeamVec.set(-PACK_W / 2, tearWorldY, 0.2).project(camera);
+      rightSeamVec.set(PACK_W / 2, tearWorldY, 0.2).project(camera);
+      const topPct = ((1 - leftSeamVec.y) * 0.5) * 100 - 6;
+      const widthPx = Math.max(170, Math.min(w - 24, Math.abs(rightSeamVec.x - leftSeamVec.x) * 0.5 * w * 1.12));
+      setTearTrackStyle({ topPct, widthPx });
     };
     resize();
     const ro = new ResizeObserver(resize);
     ro.observe(container);
 
     // Real-time 3D Vertex Deformation for authentic aluminum foil peeling & curling!
-    const tearWorldY = (TEAR_V - 0.5) * PACK_H;
     let lastRipSpawn = 0;
+    let lastDeformedRip = -1;
+    let lastDeformedBurst = -1;
 
     const deformTearMeshes = (rip: number, burstT: number) => {
       // 1. Deform top strip: everything to the left of rip curls upward & rolls backward in 3D!
       const sPos = stripSlice.geo.attributes.position as THREE.BufferAttribute;
       const sRest = stripSlice.restPos;
-      const sUv = stripSlice.uvData;
       const countS = sPos.count;
 
       for (let i = 0; i < countS; i++) {
@@ -611,7 +637,12 @@ export const ThreeBoosterPack: React.FC<Props> = ({
       packRoot.rotation.set(curRx, curRy, 0);
       packRoot.position.y = floatY;
 
-      deformTearMeshes(rip, burstElapsed);
+      // Only recompute 22k+ vertex deformations & normals when tear progress or burst state actually changes!
+      if (rip !== lastDeformedRip || (isBurst && burstElapsed !== lastDeformedBurst)) {
+        lastDeformedRip = rip;
+        lastDeformedBurst = burstElapsed;
+        deformTearMeshes(rip, burstElapsed);
+      }
 
       // Emit tiny metallic sparks at moving tear tip while dragging
       if (!isBurst && rip > 0.04 && rip - lastRipSpawn > 0.035) {
@@ -694,9 +725,19 @@ export const ThreeBoosterPack: React.FC<Props> = ({
       ro.disconnect();
       pmrem.dispose();
       envTex.dispose();
+      loadedColorTex?.dispose();
+      loadedRoughTex?.dispose();
+      cardBackTex.dispose();
       bodySlice.geo.dispose();
       stripSlice.geo.dispose();
+      slitGlowGeo.dispose();
+      innerStackGeo.dispose();
+      sparkGeo.dispose();
       foilMat.dispose();
+      slitGlowMat.dispose();
+      cardBackMat.dispose();
+      cardEdgeMat.dispose();
+      sparkMat.dispose();
       renderer.dispose();
     };
   }, [setDef.id, isBox, packCount, hasJackpot]);
@@ -752,7 +793,8 @@ export const ThreeBoosterPack: React.FC<Props> = ({
             onPointerCancel={() => {
               isRippingRef.current = false;
             }}
-            className="absolute left-1/2 top-[19%] z-20 flex h-14 w-[240px] -translate-x-1/2 cursor-ew-resize items-center touch-none"
+            className="absolute left-1/2 z-20 flex h-14 -translate-x-1/2 cursor-ew-resize items-center touch-none"
+            style={{ top: `${tearTrackStyle.topPct}%`, width: `${tearTrackStyle.widthPx}px` }}
           >
             {/* Glowing Scissor Pull Ring riding right on the 3D tear tip */}
             <div

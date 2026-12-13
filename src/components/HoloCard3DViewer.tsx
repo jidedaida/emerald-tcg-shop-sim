@@ -414,7 +414,8 @@ function isExStyleCard(card: CardTemplate): boolean {
 function createWaferThinCardMesh(
   frontMat: THREE.Material,
   backMat: THREE.Material,
-  edgeMat: THREE.Material
+  edgeMat: THREE.Material,
+  geometriesToDispose: THREE.BufferGeometry[]
 ): THREE.Group {
   const W = 5.4;
   const H = 8.1;
@@ -452,6 +453,7 @@ function createWaferThinCardMesh(
     uvs[i * 2 + 1] = (pos.getY(i) + H / 2) / H;
   }
   faceGeo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geometriesToDispose.push(bodyGeo, faceGeo);
 
   const group = new THREE.Group();
   const bodyMesh = new THREE.Mesh(bodyGeo, edgeMat);
@@ -464,6 +466,135 @@ function createWaferThinCardMesh(
 
   group.add(bodyMesh, frontMesh, backMesh);
   return group;
+}
+
+/**
+ * Creates a collectible PSA/BGS-style crystal acrylic 3D grading slab around a graded card.
+ */
+function createGradingSlabGroup(
+  card: CardTemplate,
+  grade: GradeRank,
+  geometriesToDispose: THREE.BufferGeometry[],
+  materialsToDispose: THREE.Material[],
+  texturesToDispose: THREE.Texture[]
+): THREE.Group {
+  const slabGroup = new THREE.Group();
+  const SW = 6.18;
+  const SH = 10.1;
+  const SD = 0.28;
+  const offsetY = 0.56; // Extra room at top for grading label plaque
+
+  // Outer crystal acrylic shell (subtle glass tint + glowing beveled edge lines)
+  const shellGeo = new THREE.BoxGeometry(SW, SH, SD);
+  const edgeLinesGeo = new THREE.EdgesGeometry(shellGeo);
+  geometriesToDispose.push(shellGeo, edgeLinesGeo);
+
+  const isBL = grade === '10BL';
+  const is10 = grade === '10';
+  const is9 = grade === '9';
+
+  const shellMat = new THREE.MeshPhysicalMaterial({
+    color: isBL ? 0xfff3c4 : 0xe2f1ff,
+    transparent: true,
+    opacity: 0.14,
+    roughness: 0.06,
+    metalness: 0.08,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.04,
+    depthWrite: false,
+  });
+  const rimMat = new THREE.LineBasicMaterial({
+    color: isBL ? 0xfbbf24 : is10 ? 0xfde047 : is9 ? 0x34d399 : 0x94a3b8,
+    transparent: true,
+    opacity: isBL ? 0.92 : 0.65,
+  });
+  materialsToDispose.push(shellMat, rimMat);
+
+  const shellMesh = new THREE.Mesh(shellGeo, shellMat);
+  shellMesh.position.y = offsetY;
+  shellMesh.renderOrder = 3;
+  const rimMesh = new THREE.LineSegments(edgeLinesGeo, rimMat);
+  rimMesh.position.y = offsetY;
+  slabGroup.add(shellMesh, rimMesh);
+
+  // Inner recessed card-well bezel frame
+  const wellBox = new THREE.BoxGeometry(5.54, 8.24, 0.08);
+  const wellGeo = new THREE.EdgesGeometry(wellBox);
+  wellBox.dispose();
+  geometriesToDispose.push(wellGeo);
+  const wellLines = new THREE.LineSegments(wellGeo, rimMat);
+  slabGroup.add(wellLines);
+
+  // Top Grading Label Plaque (front + back)
+  const canvas = document.createElement('canvas');
+  canvas.width = 1024;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+
+  if (isBL) {
+    const g = ctx.createLinearGradient(0, 0, 1024, 256);
+    g.addColorStop(0, '#09090b');
+    g.addColorStop(0.5, '#1c1607');
+    g.addColorStop(1, '#09090b');
+    ctx.fillStyle = g;
+  } else if (is10) {
+    const g = ctx.createLinearGradient(0, 0, 1024, 256);
+    g.addColorStop(0, '#78350f');
+    g.addColorStop(0.5, '#d97706');
+    g.addColorStop(1, '#92400e');
+    ctx.fillStyle = g;
+  } else if (is9) {
+    ctx.fillStyle = '#064e3b';
+  } else {
+    ctx.fillStyle = '#1e293b';
+  }
+  ctx.fillRect(0, 0, 1024, 256);
+
+  ctx.strokeStyle = isBL ? '#fbbf24' : is10 ? '#fef08a' : is9 ? '#34d399' : '#94a3b8';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(10, 10, 1004, 236);
+
+  ctx.fillStyle = isBL ? '#fde68a' : '#f8fafc';
+  ctx.font = '800 32px Inter, Arial, sans-serif';
+  ctx.fillText('EMERALD GRADING AUTHORITY · EGA', 42, 66);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '900 50px "Microsoft YaHei", Inter, sans-serif';
+  ctx.fillText(card.zhName.slice(0, 14), 42, 140);
+
+  ctx.fillStyle = isBL ? '#fbbf24' : '#cbd5e1';
+  ctx.font = '700 28px monospace';
+  ctx.fillText(`${card.setId} · #${String(card.dexId).padStart(3, '0')} · ${card.rarity} · ${card.cardNumber}`, 42, 206);
+
+  // Right-side score badge box
+  ctx.fillStyle = isBL ? '#fbbf24' : is10 ? '#fef08a' : is9 ? '#34d399' : '#e2e8f0';
+  ctx.fillRect(770, 28, 220, 200);
+  ctx.fillStyle = '#09090b';
+  ctx.textAlign = 'center';
+  ctx.font = '900 26px Inter, sans-serif';
+  ctx.fillText(isBL ? 'BLACK LABEL' : is10 ? 'GEM MINT' : is9 ? 'MINT' : 'NEAR MINT', 880, 76);
+  ctx.font = '900 94px Inter, sans-serif';
+  ctx.fillText(isBL ? '10' : grade, 880, 178);
+  if (isBL) {
+    ctx.font = '800 22px Inter, sans-serif';
+    ctx.fillText('★ PRISTINE ★', 880, 214);
+  }
+
+  const labelTex = new THREE.CanvasTexture(canvas);
+  labelTex.colorSpace = THREE.SRGBColorSpace;
+  labelTex.anisotropy = 8;
+  texturesToDispose.push(labelTex);
+
+  const labelGeo = new THREE.PlaneGeometry(5.38, 1.32);
+  const labelMat = new THREE.MeshBasicMaterial({ map: labelTex, side: THREE.DoubleSide });
+  geometriesToDispose.push(labelGeo);
+  materialsToDispose.push(labelMat);
+
+  const labelFront = new THREE.Mesh(labelGeo, labelMat);
+  labelFront.position.set(0, 4.86, 0.02);
+  slabGroup.add(labelFront);
+
+  return slabGroup;
 }
 
 export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', grade = 'NONE', onClose }) => {
@@ -496,7 +627,7 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
 
   // Full-screen EX background projection image URL
   const exBackdropUrl = holo
-    ? `${holo.basePath}/assets/background.png`
+    ? `${holo.basePath}/assets/background.webp`
     : tcgdexImg(card.image, 'high');
 
   const ctrlRef = useRef<{
@@ -542,20 +673,32 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
 
     const composer = new EffectComposer(renderer);
     composer.addPass(new RenderPass(scene, camera));
-    composer.addPass(new UnrealBloomPass(new THREE.Vector2(720, 1000), 0.16, 0.35, 1.0));
+    const bloomPass = new UnrealBloomPass(new THREE.Vector2(720, 1000), 0.16, 0.35, 1.0);
+    composer.addPass(bloomPass);
     composer.addPass(new OutputPass());
+
+    // Subtle studio lighting so the optional 3D acrylic grading slab catches crisp reflections
+    const slabAmb = new THREE.AmbientLight(0xffffff, 1.3);
+    const slabDir = new THREE.DirectionalLight(0xffffff, 2.0);
+    slabDir.position.set(5, 8, 9);
+    scene.add(slabAmb, slabDir);
+
+    const geometriesToDispose: THREE.BufferGeometry[] = [];
+    const materialsToDispose: THREE.Material[] = [];
+    const texturesToDispose: THREE.Texture[] = [];
 
     let root: THREE.Group | null = null;
     let curAutoMode: 'off' | 'float' | 'spin360' = 'float';
     let dragging = false;
     let targetX = 0.04;
     let targetY = -0.18;
-    let targetZoom = 1;
+    let targetZoom = grade !== 'NONE' ? 0.88 : 1;
     let rotX = targetX;
     let rotY = targetY;
     let lastPos = { x: 0, y: 0 };
     let lastTime = performance.now();
     let elapsed = 0;
+    const invMatrix = new THREE.Matrix4();
 
     const uniforms: Record<string, THREE.IUniform> = {
       tBack: { value: null },
@@ -584,26 +727,38 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
 
     const loader = new THREE.TextureLoader();
     loader.setCrossOrigin('anonymous');
-    let loadedBackTex: THREE.Texture | null = null;
 
     const loadTextures = async () => {
       try {
         const tBack = await loader.loadAsync(CARD_BACK_IMAGE);
+        if (disposed) {
+          tBack.dispose();
+          return;
+        }
         tBack.colorSpace = THREE.NoColorSpace;
         tBack.anisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), 8);
-        loadedBackTex = tBack;
+        texturesToDispose.push(tBack);
         uniforms.tBack.value = tBack;
+
         let frontMat: THREE.ShaderMaterial;
         if (holo) {
           const [tSubject, tBackground, tText, tLine] = await Promise.all([
-            loader.loadAsync(`${holo.basePath}/assets/subject.png`),
-            loader.loadAsync(`${holo.basePath}/assets/background.png`),
-            loader.loadAsync(`${holo.basePath}/assets/text.png`),
-            loader.loadAsync(`${holo.basePath}/assets/lineart.png`),
+            loader.loadAsync(`${holo.basePath}/assets/subject.webp`),
+            loader.loadAsync(`${holo.basePath}/assets/background.webp`),
+            loader.loadAsync(`${holo.basePath}/assets/text.webp`),
+            loader.loadAsync(`${holo.basePath}/assets/lineart.webp`),
           ]);
+          if (disposed) {
+            tSubject.dispose();
+            tBackground.dispose();
+            tText.dispose();
+            tLine.dispose();
+            return;
+          }
           [tSubject, tBackground, tText, tLine].forEach((t) => {
             t.colorSpace = THREE.NoColorSpace;
             t.anisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), 8);
+            texturesToDispose.push(t);
           });
           uniforms.tSubject = { value: tSubject };
           uniforms.tBackground = { value: tBackground };
@@ -617,8 +772,13 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
           });
         } else {
           const tCard = await loader.loadAsync(tcgdexImg(card.image, 'high'));
+          if (disposed) {
+            tCard.dispose();
+            return;
+          }
           tCard.colorSpace = THREE.NoColorSpace;
           tCard.anisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), 8);
+          texturesToDispose.push(tCard);
           uniforms.tCard = { value: tCard };
           frontMat = new THREE.ShaderMaterial({
             uniforms,
@@ -627,8 +787,6 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
             side: THREE.FrontSide,
           });
         }
-
-        if (disposed) return;
 
         const edgeMat = new THREE.ShaderMaterial({
           uniforms,
@@ -641,8 +799,20 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
           fragmentShader: BACK_FRAGMENT,
           side: THREE.FrontSide,
         });
+        materialsToDispose.push(frontMat, edgeMat, backMat);
 
-        root = createWaferThinCardMesh(frontMat, backMat, edgeMat);
+        root = createWaferThinCardMesh(frontMat, backMat, edgeMat, geometriesToDispose);
+        if (grade !== 'NONE') {
+          const slab = createGradingSlabGroup(
+            card,
+            grade,
+            geometriesToDispose,
+            materialsToDispose,
+            texturesToDispose
+          );
+          root.add(slab);
+          root.position.y = -0.35;
+        }
         scene.add(root);
         resize();
         setLoading(false);
@@ -672,9 +842,10 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
             root.rotation.order = 'YXZ';
             root.rotation.set(rotX, rotY, 0);
             root.updateMatrixWorld(true);
+            invMatrix.copy(root.matrixWorld).invert();
             uniforms.uView.value
               .copy(camera.position)
-              .applyMatrix4(new THREE.Matrix4().copy(root.matrixWorld).invert())
+              .applyMatrix4(invMatrix)
               .normalize();
           }
 
@@ -785,10 +956,14 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
       container.removeEventListener('pointercancel', onUp);
       container.removeEventListener('wheel', onWheel);
       window.removeEventListener('keydown', onKeyDown);
-      loadedBackTex?.dispose();
+      texturesToDispose.forEach((t) => t.dispose());
+      materialsToDispose.forEach((m) => m.dispose());
+      geometriesToDispose.forEach((g) => g.dispose());
+      bloomPass.dispose();
+      composer.dispose();
       renderer.dispose();
     };
-  }, [card.id, finish]);
+  }, [card.id, finish, grade]);
 
   const darkTheme = exBackdropOn;
 
@@ -1056,3 +1231,5 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
     </div>
   );
 };
+
+export default HoloCard3DViewer;

@@ -5,9 +5,11 @@ import type {
   DaySummary,
   Finish,
   GameState,
+  GradedRevealItem,
   GradeRank,
   MarketEvent,
   OwnedCard,
+  PackResult,
   PopTier,
   Rarity,
   SaleRecord,
@@ -16,18 +18,20 @@ import type {
   VipOffer,
 } from '../types';
 
+export type { PackResult };
+
 export const BASE_VALUE: Record<Rarity, number> = {
   C: 0.08,
-  U: 0.20,
-  R: 0.55,
-  RR: 2.80,
-  ACE: 5.50,
-  S: 6.50,
-  AR: 7.50,
-  SR: 20.00,
-  SSR: 28.00,
-  SAR: 85.00,
-  UR: 115.00,
+  U: 0.18,
+  R: 0.45,
+  RR: 1.70,
+  ACE: 3.60,
+  S: 3.20,
+  AR: 4.50,
+  SR: 11.50,
+  SSR: 14.00,
+  SAR: 52.00,
+  UR: 72.00,
 };
 
 export const POP_MULT: Record<PopTier, number> = {
@@ -162,6 +166,30 @@ export function getGradingConfig(upgrades: UpgradeState): { fee: number; days: n
     { fee: 11, days: 1 },
   ];
   return table[Math.min(3, upgrades.gradingLv)];
+}
+
+export function getExpeditedGradingConfig(upgrades: UpgradeState): { fee: number; days: number } {
+  const baseFee = [28, 25, 22, 18][Math.min(3, upgrades.gradingLv)];
+  return { fee: baseFee, days: 1 };
+}
+
+/** Sealed Booster Box secondary market price: appreciates gently over days & as newer sets unlock (up to 1.6x). */
+export function getSealedBoxMarketPrice(setId: SetId, state: GameState): {
+  price: number;
+  mult: number;
+} {
+  const def = SET_DEFINITIONS.find((s) => s.id === setId);
+  if (!def) return { price: 127.5, mult: 1 };
+  const setOrder: Record<SetId, number> = { EM1: 1, EM2: 2, EM3: 3, EM4: 4, 'EM-SP': 5 };
+  const unlockedLaterCount = SET_DEFINITIONS.filter(
+    (s) => setOrder[s.id] > setOrder[setId] && isSetUnlocked(s.id, state)
+  ).length;
+  // +2% every 5 game days after Day 3, plus +6% per newer set unlocked, capped at 1.60x
+  const ageMult = 1 + Math.floor(Math.max(0, state.day - 3) / 5) * 0.02 + unlockedLaterCount * 0.06;
+  const eventBoost = state.activeEvent.targetSet === setId ? state.activeEvent.multiplier : 1.0;
+  const mult = Math.min(1.6, Math.round(ageMult * eventBoost * 100) / 100);
+  const price = Math.round(def.boxPrice * mult * 100) / 100;
+  return { price, mult };
 }
 
 export function getDisplayCaseStats(state: GameState): {
@@ -308,9 +336,34 @@ export function getOptimalRatioForCard(card: OwnedCard, repToleranceBonus: numbe
 export function getPriceTierFeedback(
   card: OwnedCard,
   ratio: number,
-  repToleranceBonus: number
-): { label: string; color: string; chancePct: number; targetName: string } {
+  repToleranceBonus: number,
+  shopLv = 12
+): {
+  label: string;
+  color: string;
+  chancePct: number;
+  targetName: string;
+  lockedWarning?: string;
+} {
   const arch = getTargetArchetypeForCard(card);
+  const isTargetUnlocked = arch.unlockLv <= shopLv;
+
+  if (!isTargetUnlocked) {
+    // Target VIP/collector hasn't unlocked yet: only unlocked lower-budget customers can impulse-buy if affordable
+    const tpl = CATALOG.byId[card.templateId];
+    const unlocked = CUSTOMER_ARCHETYPES.filter((a) => a.unlockLv <= shopLv);
+    const maxUnlockedBudget = unlocked.reduce((m, a) => Math.max(m, a.maxBudget), 0);
+    const baseEstPrice = tpl ? BASE_VALUE[tpl.rarity] * POP_MULT[tpl.popTier] * GRADE_MULT[card.grade] * ratio : 0;
+    const impulseChance = baseEstPrice > maxUnlockedBudget ? 0 : Math.min(18, Math.round(getBuyProbability(ratio, unlocked[unlocked.length - 1] ?? arch, repToleranceBonus) * 20));
+    return {
+      label: '🔒 客群未解锁',
+      color: 'text-amber-300',
+      chancePct: impulseChance,
+      targetName: arch.badge,
+      lockedWarning: `需店铺 Lv.${arch.unlockLv} 解锁${arch.badge}（当前 Lv.${shopLv}）`,
+    };
+  }
+
   const pSingle = getBuyProbability(ratio, arch, repToleranceBonus);
   const pDay = Math.round((1 - Math.pow(1 - pSingle, 2)) * 100);
   if (ratio <= 0.98) return { label: '🔥 秒杀清仓', color: 'text-orange-400', chancePct: pDay, targetName: arch.badge };
@@ -327,6 +380,16 @@ let uidCounter = 1;
 function makeUid(): string {
   uidCounter += 1;
   return `c_${Date.now().toString(36)}_${uidCounter}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
+/** Unbiased Fisher–Yates shuffle returning a new array */
+export function shuffle<T>(arr: readonly T[]): T[] {
+  const out = [...arr];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
 }
 
 function pickRandom<T>(arr: T[]): T {
@@ -356,12 +419,6 @@ function createOwned(tpl: CardTemplate, finish: Finish, day: number): OwnedCard 
     inDisplayCase: false,
     acquiredDay: day,
   };
-}
-
-export interface PackResult {
-  setId: SetId;
-  cards: OwnedCard[];
-  isGodPack: boolean;
 }
 
 export function openLoosePack(setId: SetId, day: number): PackResult {
@@ -463,16 +520,16 @@ export function openBoosterBox(setId: SetId, day: number): { packs: PackResult[]
     mainHits.push(pickUnique(Math.random() < 0.22 ? 'UR' : 'SAR'));
     mainHits.push(pickUnique('SSR'));
     for (let i = 0; i < 8; i++) mainHits.push(pickUnique('RR'));
-    mainHits.sort(() => Math.random() - 0.5);
+    const shuffledMainHits = shuffle(mainHits);
 
-    const subHits: OwnedCard[] = [
+    const subHits: OwnedCard[] = shuffle([
       pickUnique('S'), pickUnique('S'), pickUnique('S'),
       pickUnique('AR'), pickUnique('AR'), pickUnique('ACE'),
       createOwned(pickTemplate(setId, 'R'), 'mirror', day),
       createOwned(pickTemplate(setId, 'R'), 'normal', day),
       createOwned(pickTemplate(setId, 'R'), 'normal', day),
       createOwned(pickTemplate(setId, 'R'), 'normal', day),
-    ].sort(() => Math.random() - 0.5);
+    ]);
 
     let godPackCount = 0;
     const hasGodPack = Math.random() < 0.012;
@@ -493,7 +550,7 @@ export function openBoosterBox(setId: SetId, day: number): { packs: PackResult[]
       for (let i = 0; i < 3; i++) cards.push(createOwned(pickTemplate(setId, 'U'), Math.random() < 0.3 ? 'mirror' : 'normal', day));
       cards.push(createOwned(pickTemplate(setId, 'R'), Math.random() < 0.3 ? 'mirror' : 'normal', day));
       cards.push(subHits[p]);
-      cards.push(mainHits[p]);
+      cards.push(shuffledMainHits[p]);
       packs.push({ setId, cards, isGodPack: false });
     }
     return { packs, godPackCount };
@@ -530,7 +587,7 @@ export function openBoosterBox(setId: SetId, day: number): { packs: PackResult[]
   while (slot5Pool.length < 30) {
     slot5Pool.push(createOwned(pickTemplate(setId, 'R'), 'normal', day));
   }
-  slot5Pool.sort(() => Math.random() - 0.5);
+  const shuffledSlot5 = shuffle(slot5Pool);
 
   const hasGodPack = Math.random() < 0.005;
   let godPackCount = 0;
@@ -553,7 +610,7 @@ export function openBoosterBox(setId: SetId, day: number): { packs: PackResult[]
       createOwned(pickTemplate(setId, 'C'), Math.random() < 0.055 ? 'pokeball' : 'normal', day),
       createOwned(pickTemplate(setId, 'U'), Math.random() < 0.077 ? 'pokeball' : 'normal', day),
       createOwned(pickTemplate(setId, 'U'), Math.random() < 0.06 ? 'pokeball' : 'normal', day),
-      slot5Pool[p],
+      shuffledSlot5[p],
     ];
     packs.push({ setId, cards, isGodPack: false });
   }
@@ -712,7 +769,7 @@ export function simulateShopDay(state: GameState): GameState {
 
     if (candidates.length === 0) continue;
     // Visitors can buy up to 2 cards on a good shopping trip so shelves turn over briskly!
-    const picks = candidates.sort(() => Math.random() - 0.5).slice(0, 2);
+    const picks = shuffle(candidates).slice(0, 2);
     for (const chosen of picks) {
       if (soldUids.has(chosen.cardUid)) continue;
       const card = cardByUid.get(chosen.cardUid)!;
@@ -753,13 +810,21 @@ export function simulateShopDay(state: GameState): GameState {
   let blackLabelsGraded = state.blackLabelsGraded;
   let consecutiveSevenGrades = state.consecutiveSevenGrades;
   const stillGrading = [];
+  const newlyRevealed: GradedRevealItem[] = [];
   for (const order of state.gradingQueue) {
     if (order.readyDay <= nextDay) {
+      const rawPriceBefore = getCardMarketPrice(order.card, state.activeEvent);
       const grade = rollGrade(order.card.rawCondition);
       if (grade === '10BL') blackLabelsGraded += 1;
       if (grade === '7') consecutiveSevenGrades += 1;
       else consecutiveSevenGrades = 0;
-      newInventory = [...newInventory, { ...order.card, grade }];
+      const gradedCard: OwnedCard = { ...order.card, grade };
+      newInventory = [...newInventory, gradedCard];
+      newlyRevealed.push({
+        card: gradedCard,
+        feePaid: order.feePaid,
+        rawPriceBefore,
+      });
       gradedReadyCount += 1;
       repGained += grade === '10BL' ? 120 : grade === '10' ? 40 : 12;
     } else {
@@ -803,8 +868,10 @@ export function simulateShopDay(state: GameState): GameState {
   let nextCash = Math.round((state.cash + netCashFlow) * 100) / 100;
   // Anti-bankruptcy relief if cash + inventory value < $10
   const invVal = newInventory.reduce((s, c) => s + getCardMarketPrice(c, activeEvent), 0);
+  let reliefBonus = 0;
   if (nextCash + invVal < 10) {
-    nextCash += 15;
+    reliefBonus = 15;
+    nextCash = Math.round((nextCash + reliefBonus) * 100) / 100;
   }
 
   const summary: DaySummary = {
@@ -814,10 +881,13 @@ export function simulateShopDay(state: GameState): GameState {
     grossSales: Math.round(grossSales * 100) / 100,
     tableIncome,
     maintenanceCost,
-    netCashFlow,
+    reliefBonus,
+    netCashFlow: Math.round((netCashFlow + reliefBonus) * 100) / 100,
     repGained,
     gradedReadyCount,
   };
+
+  const recentSummaries = [...(state.recentSummaries ?? []), summary].slice(-14);
 
   return {
     ...state,
@@ -830,10 +900,12 @@ export function simulateShopDay(state: GameState): GameState {
     inventory: newInventory,
     shelf: newShelf,
     gradingQueue: stillGrading,
+    pendingGradingReveals: [...(state.pendingGradingReveals ?? []), ...newlyRevealed],
     activeEvent,
     nextEvent,
     pendingVipOffer,
     lastDaySummary: summary,
+    recentSummaries,
   };
 }
 
@@ -847,6 +919,7 @@ export interface AchievementDef {
   rewardText: string;
   cashReward: number;
   repReward: number;
+  freeVoucherReward?: number;
   check: (s: GameState) => boolean;
 }
 
@@ -945,6 +1018,25 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     repReward: 180,
     check: (s) => s.totalRevenue >= 1000,
   },
+  {
+    id: 'charity-grader',
+    title: '彩蛋 · 慈善评级家',
+    desc: '连续 3 张送检卡牌均评出 7 分（非酋安慰礼）',
+    rewardText: '+$45 现金 · +80 声望 · 赠 1 张免费评级券',
+    cashReward: 45,
+    repReward: 80,
+    freeVoucherReward: 1,
+    check: (s) => s.consecutiveSevenGrades >= 3,
+  },
+  {
+    id: 'sealed-investor',
+    title: '屯盒时间的朋友',
+    desc: '在二级市场卖出至少 1 盒封存增值的未拆整盒',
+    rewardText: '+$80 现金 · +120 声望',
+    cashReward: 80,
+    repReward: 120,
+    check: (s) => s.sealedBoxesSold >= 1,
+  },
 ];
 
 // ==========================================
@@ -965,17 +1057,23 @@ export function createInitialState(): GameState {
     godPacksOpened: 0,
     blackLabelsGraded: 0,
     consecutiveSevenGrades: 0,
+    freeGradingVouchers: 0,
+    sealedBoxesSold: 0,
     inventory: [],
     shelf: [],
     gradingQueue: [],
+    pendingGradingReveals: [],
+    pendingOpening: null,
     sealedBoxes: { EM1: 0, EM2: 0, EM3: 0, EM4: 0, 'EM-SP': 0 },
     discoveredDex: [],
     discoveredCards: [],
+    discoveredVariants: [],
     claimedAchievements: [],
     activeEvent,
     nextEvent,
     pendingVipOffer: null,
     lastDaySummary: null,
+    recentSummaries: [],
     upgrades: {
       shelfLv: 1,
       displayLv: 1,
@@ -992,23 +1090,67 @@ export function createInitialState(): GameState {
   };
 }
 
+export function normalizeGameState(parsed: Partial<GameState> | null | undefined): GameState {
+  const base = createInitialState();
+  if (!parsed || typeof parsed.cash !== 'number' || !parsed.upgrades) return base;
+  return {
+    ...base,
+    ...parsed,
+    upgrades: { ...base.upgrades, ...parsed.upgrades },
+    sealedBoxes: { ...base.sealedBoxes, ...(parsed.sealedBoxes ?? {}) },
+    inventory: Array.isArray(parsed.inventory) ? parsed.inventory : [],
+    shelf: Array.isArray(parsed.shelf) ? parsed.shelf : [],
+    gradingQueue: Array.isArray(parsed.gradingQueue) ? parsed.gradingQueue : [],
+    pendingGradingReveals: Array.isArray(parsed.pendingGradingReveals) ? parsed.pendingGradingReveals : [],
+    pendingOpening: parsed.pendingOpening ?? null,
+    discoveredDex: Array.isArray(parsed.discoveredDex) ? parsed.discoveredDex : [],
+    discoveredCards: Array.isArray(parsed.discoveredCards) ? parsed.discoveredCards : [],
+    discoveredVariants: Array.isArray(parsed.discoveredVariants) ? parsed.discoveredVariants : [],
+    claimedAchievements: Array.isArray(parsed.claimedAchievements) ? parsed.claimedAchievements : [],
+    recentSummaries: Array.isArray(parsed.recentSummaries)
+      ? parsed.recentSummaries
+      : parsed.lastDaySummary
+      ? [parsed.lastDaySummary]
+      : [],
+    freeGradingVouchers: typeof parsed.freeGradingVouchers === 'number' ? parsed.freeGradingVouchers : 0,
+    sealedBoxesSold: typeof parsed.sealedBoxesSold === 'number' ? parsed.sealedBoxesSold : 0,
+  };
+}
+
 export function loadGameState(): GameState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return createInitialState();
-    const parsed = JSON.parse(raw) as GameState;
-    if (!parsed || typeof parsed.cash !== 'number' || !parsed.upgrades) return createInitialState();
-    return { ...createInitialState(), ...parsed };
+    const parsed = JSON.parse(raw) as Partial<GameState>;
+    return normalizeGameState(parsed);
   } catch {
     return createInitialState();
   }
 }
 
-export function saveGameState(state: GameState): void {
+export function saveGameState(state: GameState): { ok: boolean; error?: string } {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : '本地存储空间不足' };
+  }
+}
+
+export function exportGameStateJson(state: GameState): string {
+  return JSON.stringify({ version: 2, exportedAt: new Date().toISOString(), state }, null, 2);
+}
+
+export function importGameStateJson(raw: string): { ok: true; state: GameState } | { ok: false; error: string } {
+  try {
+    const parsed = JSON.parse(raw) as { state?: Partial<GameState> } & Partial<GameState>;
+    const candidate = parsed && typeof parsed === 'object' && parsed.state ? parsed.state : parsed;
+    if (!candidate || typeof candidate.cash !== 'number' || !candidate.upgrades) {
+      return { ok: false, error: '存档格式无效：缺少核心字段' };
+    }
+    return { ok: true, state: normalizeGameState(candidate) };
   } catch {
-    // ignore storage quota errors
+    return { ok: false, error: 'JSON 解析失败，请检查存档内容是否完整' };
   }
 }
 

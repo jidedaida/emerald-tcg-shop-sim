@@ -109,7 +109,7 @@ export const SET_DEFINITIONS: SetDefinition[] = [
     unlockRepLv: 1,
     unlockDexCount: 0,
     coverDexId: 384,
-    coverImage: './holo-cards/rayquaza-sar/assets/background.png',
+    coverImage: './holo-cards/rayquaza-sar/assets/preview.webp',
     highlights: ['裂空座 ex SAR (3D全息)', '巨金怪 ex SAR (3D全息)', '裂空座 ex UR (黑金3D)', '沙奈朵 ex SAR', '火焰鸡 ex SAR'],
   },
   {
@@ -173,7 +173,7 @@ export const SET_DEFINITIONS: SetDefinition[] = [
     unlockRepLv: 11,
     unlockDexCount: 280,
     coverDexId: 384,
-    coverImage: './holo-cards/rayquaza-ur/assets/background.png',
+    coverImage: './holo-cards/rayquaza-ur/assets/preview.webp',
     isHighClass: true,
     highlights: ['每包必出高罕', '每盒保底 SAR/UR', '色违小闪 (S)', '色违全图 (SSR)', '1.2% 色违神包'],
   },
@@ -195,10 +195,12 @@ function buildCatalog(): {
   cards: CardTemplate[];
   byId: Record<string, CardTemplate>;
   bySetAndRarity: Record<SetId, Record<Rarity, CardTemplate[]>>;
+  byDex: Record<number, CardTemplate[]>;
   pokemonByDex: Record<number, RawPokemon>;
 } {
   const cards: CardTemplate[] = [];
   const byId: Record<string, CardTemplate> = {};
+  const byDex: Record<number, CardTemplate[]> = {};
   const pokemonByDex: Record<number, RawPokemon> = {};
 
   const emptyRarities = (): Record<Rarity, CardTemplate[]> => ({
@@ -216,6 +218,10 @@ function buildCatalog(): {
     cards.push(card);
     byId[card.id] = card;
     bySetAndRarity[card.setId][card.rarity].push(card);
+    if (card.dexId > 0) {
+      if (!byDex[card.dexId]) byDex[card.dexId] = [];
+      byDex[card.dexId].push(card);
+    }
   };
 
   // 1. Add all 386 base Pokemon cards from TCGdex
@@ -332,7 +338,7 @@ function buildCatalog(): {
         enName: `${p.enName} ex (Special Art Rare)`,
         rarity: 'SAR',
         popTier: p.popTier,
-        image: holoStudio ? `${holoStudio.basePath}/assets/background.png` : (p.exImage || p.altImage || p.image),
+        image: holoStudio ? `${holoStudio.basePath}/assets/background.webp` : (p.exImage || p.altImage || p.image),
         tcgCardId: p.tcgCardId,
         cardNumber: `${139 + idx}/114`,
         holoStudio,
@@ -360,7 +366,7 @@ function buildCatalog(): {
         enName: `${p.enName} ex (Gold Hyper Rare)`,
         rarity: 'UR',
         popTier: p.popTier,
-        image: holoStudio ? `${holoStudio.basePath}/assets/background.png` : (p.exImage || p.image),
+        image: holoStudio ? `${holoStudio.basePath}/assets/background.webp` : (p.exImage || p.image),
         tcgCardId: p.tcgCardId,
         cardNumber: `${145 + idx}/114`,
         holoStudio,
@@ -373,7 +379,14 @@ function buildCatalog(): {
     const rank = { S: 0, A: 1, B: 2, C: 3 };
     return rank[a.popTier] - rank[b.popTier] || b.dexId - a.dexId;
   });
-  for (const p of topAll.slice(0, 72)) {
+  // Ensure every base rarity bucket (C, U, R, RR) is well-populated in EM-SP so no slot falls back to R
+  const spBasePool = [
+    ...topAll.filter((p) => p.baseRarity === 'C').slice(0, 24),
+    ...topAll.filter((p) => p.baseRarity === 'U').slice(0, 20),
+    ...topAll.filter((p) => p.baseRarity === 'R').slice(0, 16),
+    ...topAll.filter((p) => p.baseRarity === 'RR').slice(0, 20),
+  ];
+  for (const p of spBasePool) {
     const zh = ZH_POKEMON_NAMES[p.dexId] || p.enName;
     add({
       id: `EM-SP-BASE-${p.dexId}`,
@@ -464,7 +477,7 @@ function buildCatalog(): {
       enName: `Shining ${p.enName} ex SAR`,
       rarity: 'SAR',
       popTier: 'S',
-      image: holoStudio ? `${holoStudio.basePath}/assets/background.png` : (p.exImage || p.image),
+      image: holoStudio ? `${holoStudio.basePath}/assets/background.webp` : (p.exImage || p.image),
       tcgCardId: p.tcgCardId,
       cardNumber: `SP-SAR-${i + 1}`,
       holoStudio,
@@ -483,14 +496,14 @@ function buildCatalog(): {
       enName: `Gold ${p.enName} ex UR`,
       rarity: 'UR',
       popTier: 'S',
-      image: holoStudio ? `${holoStudio.basePath}/assets/background.png` : (p.exImage || p.image),
+      image: holoStudio ? `${holoStudio.basePath}/assets/background.webp` : (p.exImage || p.image),
       tcgCardId: p.tcgCardId,
       cardNumber: `SP-UR-${i + 1}`,
       holoStudio,
     });
   });
 
-  return { cards, byId, bySetAndRarity, pokemonByDex };
+  return { cards, byId, bySetAndRarity, byDex, pokemonByDex };
 }
 
 export const CATALOG = buildCatalog();

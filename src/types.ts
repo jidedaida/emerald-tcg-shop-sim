@@ -50,7 +50,7 @@ export interface CardTemplate {
   enName: string;
   rarity: Rarity;
   popTier: PopTier;
-  image: string; // TCGdex base url or preview png
+  image: string; // TCGdex base url or preview webp
   tcgCardId: string;
   cardNumber: string;
   holoStudio?: HoloStudioMeta;
@@ -67,6 +67,18 @@ export interface OwnedCard {
   acquiredDay: number;
 }
 
+export interface PackResult {
+  setId: SetId;
+  cards: OwnedCard[];
+  isGodPack: boolean;
+}
+
+export interface PendingOpeningSession {
+  setId: SetId;
+  packs: PackResult[];
+  fastMode: boolean;
+}
+
 export interface ShelfListing {
   cardUid: string;
   priceRatio: number; // e.g. 1.12 => 112% of current market price
@@ -79,6 +91,13 @@ export interface GradingOrder {
   submittedDay: number;
   readyDay: number;
   feePaid: number;
+  expedited?: boolean;
+}
+
+export interface GradedRevealItem {
+  card: OwnedCard;
+  feePaid: number;
+  rawPriceBefore: number;
 }
 
 export interface MarketEvent {
@@ -151,6 +170,7 @@ export interface DaySummary {
   grossSales: number;
   tableIncome: number;
   maintenanceCost: number;
+  reliefBonus?: number;
   netCashFlow: number;
   repGained: number;
   gradedReadyCount: number;
@@ -166,16 +186,22 @@ export interface GameState {
   godPacksOpened: number;
   blackLabelsGraded: number;
   consecutiveSevenGrades: number;
+  freeGradingVouchers: number;
+  sealedBoxesSold: number;
   inventory: OwnedCard[];
   shelf: ShelfListing[];
   gradingQueue: GradingOrder[];
+  pendingGradingReveals: GradedRevealItem[];
+  pendingOpening: PendingOpeningSession | null;
   sealedBoxes: Record<SetId, number>;
   discoveredDex: number[]; // Permanent Pokedex (1..386)
   discoveredCards: string[]; // Permanent CardTemplate IDs
+  discoveredVariants: string[]; // Permanent `${templateId}:${finish}` keys
   claimedAchievements: string[];
   activeEvent: MarketEvent;
   nextEvent: MarketEvent;
   pendingVipOffer: VipOffer | null;
   lastDaySummary: DaySummary | null;
+  recentSummaries: DaySummary[];
   upgrades: UpgradeState;
 }
