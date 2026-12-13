@@ -4,8 +4,9 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
-import type { CardTemplate, Finish, GradeRank } from '../types';
+import type { CardTemplate, Finish, GradeRank, Rarity } from '../types';
 import { tcgdexImg } from '../data/catalog';
+import { FINISH_LABELS, RARITY_LABELS } from '../engine/economy';
 import { createEmeraldCardBackTexture } from './CardBack';
 
 interface Props {
@@ -52,12 +53,61 @@ float star(vec2 p){
   float twinkle=pow(.5+.5*sin(uTime*1.8+hash(id)*30.+uView.x*27.+uView.y*21.),6.);
   return edge*sparse*twinkle;
 }
+
+// Segment distance helper for crisp 'M' glyph on Master Ball watermark
+float sdSegment(vec2 p, vec2 a, vec2 b) {
+  vec2 pa = p - a, ba = b - a;
+  float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+  return length(pa - ba * h);
+}
+
+// Procedural SDF Poké Ball / Master Ball holographic watermark tile pattern!
+// Returns vec2(ballLineMask, masterEmblemMask)
+vec2 ballWatermark(vec2 uv, bool isMaster) {
+  vec2 grid = vec2(uv.x * 5.0, uv.y * 7.5);
+  float row = floor(grid.y);
+  grid.x += mod(row, 2.0) * 0.5; // Staggered brick tiling like official PTCG 151 / Terastal Festival
+  vec2 p = fract(grid) - 0.5;
+
+  float d = length(p);
+  float outerRing = 1.0 - smoothstep(0.018, 0.036, abs(d - 0.34));
+  float innerRing = 1.0 - smoothstep(0.016, 0.032, abs(d - 0.105));
+  float centerDot = 1.0 - smoothstep(0.035, 0.055, d);
+  float band = (1.0 - smoothstep(0.014, 0.028, abs(p.y))) * step(0.11, d) * step(d, 0.34);
+
+  float ball = clamp(outerRing + innerRing + centerDot * 0.65 + band, 0.0, 1.0);
+  float emblem = 0.0;
+
+  if (isMaster) {
+    // Iconic twin side domes on upper half of Master Ball
+    float leftBump = 1.0 - smoothstep(0.075, 0.095, length(p - vec2(-0.175, 0.165)));
+    float rightBump = 1.0 - smoothstep(0.075, 0.095, length(p - vec2(0.175, 0.165)));
+    // Crisp 'M' glyph centered on top dome
+    float m1 = sdSegment(p, vec2(-0.085, 0.13), vec2(-0.065, 0.25));
+    float m2 = sdSegment(p, vec2(-0.065, 0.25), vec2(0.0, 0.175));
+    float m3 = sdSegment(p, vec2(0.0, 0.175), vec2(0.065, 0.25));
+    float m4 = sdSegment(p, vec2(0.065, 0.25), vec2(0.085, 0.13));
+    float mDist = min(min(m1, m2), min(m3, m4));
+    float mGlyph = 1.0 - smoothstep(0.014, 0.028, mDist);
+    emblem = clamp((leftBump + rightBump) * 0.55 + mGlyph, 0.0, 1.0);
+  }
+  return vec2(ball, emblem);
+}
+
+// Fine concentric PTCG fingerprint relief engraving (SR / SAR / UR)
+float reliefEngraving(vec2 uv) {
+  vec2 c = (uv - vec2(0.5, 0.48)) * vec2(1.0, 1.5);
+  float r = length(c) * 175.0 + noise(uv * 11.0) * 6.5;
+  return 0.5 + 0.5 * sin(r);
+}
 `;
 
+// Authentic Holo Card Studio 4-layer parallax fragment shader (for our ukiyo-e SAR / UR flagship cards)
 const MULTI_LAYER_FRAGMENT =
   SHARED_GLSL +
   `
 uniform sampler2D tSubject, tBackground, tText, tLine;
+uniform float uCraftMode;
 void main() {
   vec2 uv = vUv;
   vec2 su = parallax(uv, uScale, uDepth) * uSafeScale + uSafeOffset;
@@ -66,15 +116,21 @@ void main() {
   sub.a *= inside(su);
   vec3 bg = texture2D(tBackground, clamp(bu, 0.0, 1.0)).rgb;
   float w = wave(uv);
-  vec3 foil = spectrum(w * 0.8 + noise(uv * 5.0) * 0.12);
+  float relief = reliefEngraving(uv);
+  vec3 foil = uCraftMode > 7.5
+    ? mix(vec3(0.95, 0.72, 0.20), vec3(1.0, 0.96, 0.72), w)
+    : spectrum(w * 0.8 + noise(uv * 5.0) * 0.12);
+
   vec3 subject = mix(sub.rgb, overlay(sub.rgb, foil), uFoil * 0.28);
   bg = mix(bg, overlay(bg, foil), uFoil * 0.36);
   vec3 col = mix(bg, subject, sub.a);
+
   float sweep = pow(max(0.0, sin((uv.x * 0.83 + uv.y * 0.35 + uView.x * 1.8 + uView.y * 0.9) * 6.283)), 12.0);
-  col += foil * sweep * uFoil * 0.28;
+  col += foil * sweep * uFoil * (0.26 + relief * 0.14);
   float line = 1.0 - smoothstep(0.06, 0.25, texture2D(tLine, clamp(su, 0.0, 1.0)).r);
   col += vec3(1.0, 0.94, 0.78) * line * inside(su) * sub.a * sweep * uFoil * 0.24;
-  col += vec3(0.66, 0.86, 1.0) * star(bu) * uFoil * 0.65 * (1.0 - sub.a * 0.7);
+  col += (uCraftMode > 7.5 ? vec3(1.0, 0.88, 0.5) : vec3(0.66, 0.86, 1.0)) * star(bu) * uFoil * 0.65 * (1.0 - sub.a * 0.65);
+
   vec4 text = texture2D(tText, uv);
   col = mix(col, text.rgb, text.a);
   gl_FragColor = vec4(pow(max(col, vec3(0.0)), vec3(2.2)), 1.0);
@@ -83,22 +139,109 @@ void main() {
 }
 `;
 
+// Rarity-differentiated & PokéBall/MasterBall SDF single-layer shader (for all TCGdex cards!)
+// uCraftMode: 0=C/U matte, 1=R vertical, 2=RR ex starburst, 3=ACE pink grid, 4=AR soft holo,
+//             5=SR relief, 6=S/SSR shiny, 7=SAR relief+glitter, 8=UR gold relief
+// uFinishMode: 0=normal, 1=mirror, 2=pokeball, 3=masterball
 const SINGLE_LAYER_FRAGMENT =
   SHARED_GLSL +
   `
 uniform sampler2D tCard;
-uniform float uGoldMode;
+uniform float uCraftMode;
+uniform float uFinishMode;
 void main() {
   vec2 uv = vUv;
   vec3 base = texture2D(tCard, uv).rgb;
+  vec3 col = base;
+
   float w = wave(uv);
-  vec3 foil = uGoldMode > 0.5
-    ? mix(vec3(0.95, 0.72, 0.22), vec3(1.0, 0.96, 0.75), w)
-    : spectrum(w * 0.82 + noise(uv * 5.0) * 0.12);
-  vec3 col = mix(base, overlay(base, foil), uFoil * 0.26);
-  float sweep = pow(max(0.0, sin((uv.x * 0.83 + uv.y * 0.35 + uView.x * 1.8 + uView.y * 0.9) * 6.283)), 10.0);
-  col += foil * sweep * uFoil * 0.30;
-  col += vec3(0.76, 0.90, 1.0) * star(uv) * uFoil * 0.55;
+  float sweep = pow(max(0.0, sin((uv.x * 0.82 + uv.y * 0.36 + uView.x * 1.9 + uView.y * 1.0) * 6.283)), 10.0);
+  float relief = reliefEngraving(uv);
+
+  // --- 1. Base Rarity Craftsmanship ---
+  if (uCraftMode < 0.5) {
+    // C / U Matte Cardstock: genuine soft diffuse paper feel, NO fake rainbow holo!
+    float paperGrain = (noise(uv * 160.0) - 0.5) * 0.025;
+    float softDiff = 0.94 + 0.08 * clamp(dot(normalize(uView), vec3(0.0, 0.2, 1.0)), 0.0, 1.0);
+    col = base * softDiff + vec3(paperGrain);
+  } else if (uCraftMode < 1.5) {
+    // R (Rare): Classic vertical cosmic holo bars
+    float bars = 0.5 + 0.5 * sin((uv.x * 26.0 + uView.x * 7.0));
+    vec3 foil = spectrum(uv.x * 1.4 + uView.x * 0.9 + bars * 0.25);
+    col = mix(col, overlay(col, foil), uFoil * 0.18 * (0.5 + bars * 0.5));
+    col += foil * sweep * uFoil * 0.16;
+  } else if (uCraftMode < 2.5) {
+    // RR (Double Rare / ex): SV Starburst & crisscross crystal diamond foil
+    float cross1 = 0.5 + 0.5 * sin((uv.x + uv.y) * 42.0 + uView.x * 8.0);
+    float cross2 = 0.5 + 0.5 * sin((uv.x - uv.y) * 42.0 - uView.y * 8.0);
+    float crystal = pow(cross1 * cross2, 1.6);
+    vec3 foil = spectrum(w * 0.75 + crystal * 0.25);
+    col = mix(col, overlay(col, foil), uFoil * 0.24);
+    col += foil * (sweep * 0.26 + crystal * 0.16) * uFoil;
+    col += vec3(0.85, 0.93, 1.0) * star(uv * 0.9) * uFoil * 0.45;
+  } else if (uCraftMode < 3.5) {
+    // ACE SPEC: Iconic vibrant magenta-pink laser grid & glowing rim
+    vec3 pinkLaser = mix(vec3(1.0, 0.15, 0.58), vec3(1.0, 0.72, 0.92), w);
+    float grid = step(0.84, fract((uv.x + uv.y) * 18.0)) + step(0.84, fract((uv.x - uv.y) * 18.0));
+    vec2 edgeD = abs(uv - 0.5);
+    float rim = smoothstep(0.42, 0.49, max(edgeD.x, edgeD.y));
+    col = mix(col, overlay(col, pinkLaser), uFoil * 0.30);
+    col += pinkLaser * (sweep * 0.30 + clamp(grid, 0.0, 1.0) * 0.12 + rim * 0.35) * uFoil;
+  } else if (uCraftMode < 4.5) {
+    // AR (Art Rare): Soft flat full-art iridescent rainbow sheen (no rough texture)
+    vec3 foil = spectrum(w * 0.85);
+    col = mix(col, overlay(col, foil), uFoil * 0.22);
+    col += foil * sweep * uFoil * 0.24;
+  } else if (uCraftMode < 5.5) {
+    // SR (Super Rare): Authentic concentric PTCG fingerprint relief engraving + foil
+    vec3 foil = spectrum(w * 0.8 + relief * 0.14);
+    col = mix(col, overlay(col, foil), uFoil * (0.20 + relief * 0.15));
+    col += foil * sweep * uFoil * (0.22 + relief * 0.22);
+  } else if (uCraftMode < 6.5) {
+    // S / SSR (Shiny): Icy silver-cyan starry crystal shimmer + fine relief
+    vec3 icy = mix(vec3(0.70, 0.92, 1.0), vec3(0.95, 0.72, 1.0), w);
+    col = mix(col, overlay(col, icy), uFoil * 0.28);
+    col += icy * sweep * uFoil * (0.26 + relief * 0.15);
+    col += vec3(0.88, 0.97, 1.0) * star(uv * 1.1) * uFoil * 0.75;
+  } else if (uCraftMode < 7.5) {
+    // SAR (Special Art Rare): Multi-band prism + fingerprint relief + Voronoi diamond sparkles
+    vec3 foil = spectrum(w * 0.85 + noise(uv * 6.0) * 0.15);
+    col = mix(col, overlay(col, foil), uFoil * (0.24 + relief * 0.14));
+    col += foil * sweep * uFoil * (0.28 + relief * 0.22);
+    col += vec3(0.82, 0.92, 1.0) * star(uv) * uFoil * 0.72;
+  } else {
+    // UR (Ultra Rare / Hyper Rare): Molten brushed gold & obsidian engraved relief
+    vec3 gold = mix(vec3(0.92, 0.66, 0.15), vec3(1.0, 0.96, 0.72), w);
+    col = mix(col, overlay(col, gold), uFoil * (0.34 + relief * 0.14));
+    col += gold * sweep * uFoil * (0.36 + relief * 0.25);
+    col += vec3(1.0, 0.90, 0.52) * star(uv) * uFoil * 0.70;
+  }
+
+  // --- 2. Transverse Finish Overlay (Mirror / Poké Ball / Master Ball SDF!) ---
+  if (uFinishMode > 0.5 && uFinishMode < 1.5) {
+    // Reverse Mirror Metallic
+    vec3 silver = mix(vec3(0.82, 0.88, 0.95), vec3(1.0), sweep);
+    col = mix(col, overlay(col, silver), 0.24);
+    col += silver * sweep * 0.22;
+  } else if (uFinishMode > 1.5 && uFinishMode < 2.5) {
+    // Real SDF Poké Ball Holographic Watermark!
+    vec2 wm = ballWatermark(uv, false);
+    float lightMask = 0.35 + 0.65 * pow(max(0.0, sin((uv.x * 0.9 + uv.y * 0.4 + uView.x * 2.1 + uView.y * 1.2) * 6.283)), 2.0);
+    vec3 ballCol = mix(vec3(0.92, 0.96, 1.0), spectrum(w + uv.y * 0.6), 0.55);
+    col += ballCol * wm.x * lightMask * 0.52;
+    col += spectrum(w) * sweep * 0.14;
+  } else if (uFinishMode > 2.5) {
+    // Real SDF Master Ball (M + Side Domes) Iridescent Purple-Gold Holographic Watermark!
+    vec2 wm = ballWatermark(uv, true);
+    float lightMask = 0.45 + 0.55 * pow(max(0.0, sin((uv.x * 0.85 - uv.y * 0.45 + uView.x * 2.2 + uView.y * 1.3) * 6.283)), 2.0);
+    vec3 mbPurple = mix(vec3(0.86, 0.38, 1.0), spectrum(w + 0.3), 0.5);
+    vec3 mbGold = vec3(1.0, 0.88, 0.35);
+    col = mix(col, overlay(col, mbPurple), 0.20);
+    col += mbPurple * wm.x * lightMask * 0.62;
+    col += mbGold * wm.y * (0.65 + 0.35 * lightMask) * 0.78;
+    col += vec3(0.96, 0.72, 1.0) * star(uv * 1.15) * 0.62;
+  }
+
   gl_FragColor = vec4(pow(max(col, vec3(0.0)), vec3(2.2)), 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -108,9 +251,13 @@ void main() {
 const EDGE_FRAGMENT =
   SHARED_GLSL +
   `
+uniform float uCraftMode;
 void main() {
-  vec3 col = mix(vec3(0.65, 0.44, 0.14), spectrum(wave(vUv)), 0.65 + uFoil * 0.22);
-  gl_FragColor = vec4(col * 0.84 + 0.14, 1.0);
+  // Paper-thin metallic or crisp cardstock card edge depending on rarity!
+  vec3 edgeBase = uCraftMode < 0.5
+    ? vec3(0.84, 0.86, 0.88)
+    : (uCraftMode > 7.5 ? vec3(0.92, 0.74, 0.26) : mix(vec3(0.68, 0.72, 0.78), spectrum(wave(vUv)), 0.55 + uFoil * 0.25));
+  gl_FragColor = vec4(edgeBase * 0.9 + 0.08, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }
@@ -120,30 +267,79 @@ const BACK_FRAGMENT =
   SHARED_GLSL +
   `
 uniform sampler2D tBack;
+uniform float uCraftMode;
 void main() {
   vec2 uv = vUv;
   vec3 art = texture2D(tBack, uv).rgb;
   float w = wave(uv);
+  float shimmerStrength = uCraftMode < 0.5 ? 0.06 : 0.22;
   vec3 foil = spectrum(w * 0.85 + noise(uv * 6.0) * 0.12);
   float sweep = pow(max(0.0, sin((uv.x * 0.78 - uv.y * 0.42 + uView.x * 1.9 + uView.y * 1.1) * 6.283)), 10.0);
-  vec3 col = mix(art, overlay(art, foil), uFoil * 0.22);
-  col += foil * sweep * uFoil * 0.24;
-  col += vec3(0.82, 0.94, 1.0) * star(uv) * uFoil * 0.42;
+  vec3 col = mix(art, overlay(art, foil), uFoil * shimmerStrength);
+  col += foil * sweep * uFoil * shimmerStrength;
+  if (uCraftMode >= 4.5) {
+    col += vec3(0.82, 0.94, 1.0) * star(uv) * uFoil * 0.35;
+  }
   gl_FragColor = vec4(pow(max(col, vec3(0.0)), vec3(2.2)), 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }
 `;
 
-function createRoundedCardMesh(
+function getCraftMode(rarity: Rarity): number {
+  switch (rarity) {
+    case 'C':
+    case 'U':
+      return 0;
+    case 'R':
+      return 1;
+    case 'RR':
+      return 2;
+    case 'ACE':
+      return 3;
+    case 'AR':
+      return 4;
+    case 'SR':
+      return 5;
+    case 'S':
+    case 'SSR':
+      return 6;
+    case 'SAR':
+      return 7;
+    case 'UR':
+      return 8;
+  }
+}
+
+function getFinishMode(finish: Finish): number {
+  if (finish === 'mirror') return 1;
+  if (finish === 'pokeball') return 2;
+  if (finish === 'masterball') return 3;
+  return 0;
+}
+
+function isExStyleCard(card: CardTemplate): boolean {
+  return (
+    ['RR', 'SR', 'SSR', 'SAR', 'UR'].includes(card.rarity) ||
+    /\bex\b/i.test(card.zhName) ||
+    /\bex\b/i.test(card.enName)
+  );
+}
+
+/**
+ * Physically realistic wafer-thin trading card geometry (~0.35mm equivalent proportion:
+ * W=5.4, H=8.1, total thickness = 0.034 => ~0.63% of card width, zero chunky slab feel!).
+ */
+function createWaferThinCardMesh(
   frontMat: THREE.Material,
   backMat: THREE.Material,
   edgeMat: THREE.Material
 ): THREE.Group {
   const W = 5.4;
   const H = 8.1;
-  const R = 0.28;
-  const D = 0.16;
+  const R = 0.26;
+  const D = 0.024;
+  const BEVEL = 0.005;
 
   const shape = new THREE.Shape();
   const x = -W / 2;
@@ -161,9 +357,9 @@ function createRoundedCardMesh(
   const bodyGeo = new THREE.ExtrudeGeometry(shape, {
     depth: D,
     bevelEnabled: true,
-    bevelThickness: 0.032,
-    bevelSize: 0.032,
-    bevelSegments: 4,
+    bevelThickness: BEVEL,
+    bevelSize: 0.006,
+    bevelSegments: 2,
   });
   bodyGeo.translate(0, 0, -D / 2);
 
@@ -179,10 +375,10 @@ function createRoundedCardMesh(
   const group = new THREE.Group();
   const bodyMesh = new THREE.Mesh(bodyGeo, edgeMat);
   const frontMesh = new THREE.Mesh(faceGeo, frontMat);
-  frontMesh.position.z = D / 2 + 0.034;
+  frontMesh.position.z = D / 2 + BEVEL + 0.0015;
 
   const backMesh = new THREE.Mesh(faceGeo, backMat);
-  backMesh.position.z = -D / 2 - 0.034;
+  backMesh.position.z = -(D / 2 + BEVEL + 0.0015);
   backMesh.rotation.y = Math.PI;
 
   group.add(bodyMesh, frontMesh, backMesh);
@@ -191,18 +387,36 @@ function createRoundedCardMesh(
 
 export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', grade = 'NONE', onClose }) => {
   const stageRef = useRef<HTMLDivElement>(null);
+  const backdropRef = useRef<HTMLImageElement>(null);
+
   const holo = card.holoStudio;
   const isMultiLayer = Boolean(holo);
+  const isEx = isExStyleCard(card);
+  const craftMode = getCraftMode(card.rarity);
+  const finishMode = getFinishMode(finish);
 
-  const [foil, setFoil] = useState(
-    holo?.parameters.foil ?? (card.rarity === 'UR' || card.rarity === 'SAR' ? 0.95 : 0.72)
-  );
+  const defaultFoil =
+    holo?.parameters.foil ??
+    (craftMode === 0 && finishMode === 0 ? 0.0 : craftMode >= 7 ? 0.96 : craftMode >= 5 ? 0.85 : 0.72);
+
+  const [foil, setFoil] = useState(defaultFoil);
   const [scale, setScale] = useState(holo?.parameters.subjectScale ?? 1.05);
   const [depth, setDepth] = useState(holo?.parameters.subjectDepth ?? 0.42);
   const [bgDepth, setBgDepth] = useState(holo?.parameters.backgroundDepth ?? -0.25);
   const [autoMode, setAutoMode] = useState<'off' | 'float' | 'spin360'>('float');
+  const [exBackdropOn, setExBackdropOn] = useState(isEx);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const exBackdropRef = useRef(exBackdropOn);
+  useEffect(() => {
+    exBackdropRef.current = exBackdropOn;
+  }, [exBackdropOn]);
+
+  // Full-screen EX background projection image URL
+  const exBackdropUrl = holo
+    ? `${holo.basePath}/assets/background.png`
+    : tcgdexImg(card.image, 'high');
 
   const ctrlRef = useRef<{
     uniforms?: Record<string, THREE.IUniform>;
@@ -235,11 +449,10 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
 
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
-      alpha: false,
+      alpha: true,
       preserveDrawingBuffer: true,
       powerPreference: 'high-performance',
     });
-    renderer.setClearColor(0xffffff, 1);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.NoToneMapping;
@@ -254,7 +467,6 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
     let root: THREE.Group | null = null;
     let curAutoMode: 'off' | 'float' | 'spin360' = 'float';
     let dragging = false;
-    // Unrestricted 360-degree target Euler angles (radians)
     let targetX = 0.04;
     let targetY = -0.18;
     let targetZoom = 1;
@@ -278,7 +490,8 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
       uBgDepth: { value: bgDepth },
       uSafeScale: { value: holo?.safeArea.scale ?? 1.0 },
       uSafeOffset: { value: new THREE.Vector2(...(holo?.safeArea.offset ?? [0, 0])) },
-      uGoldMode: { value: card.rarity === 'UR' ? 1.0 : 0.0 },
+      uCraftMode: { value: craftMode },
+      uFinishMode: { value: finishMode },
     };
     ctrlRef.current.uniforms = uniforms;
 
@@ -346,7 +559,7 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
           side: THREE.FrontSide,
         });
 
-        root = createRoundedCardMesh(frontMat, backMat, edgeMat);
+        root = createWaferThinCardMesh(frontMat, backMat, edgeMat);
         scene.add(root);
         resize();
         setLoading(false);
@@ -360,17 +573,18 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
 
           if (!dragging) {
             if (curAutoMode === 'spin360') {
-              targetY += dt * 1.15; // Smooth continuous 360° turntable revolution
-              targetX = Math.sin(elapsed * 0.7) * 0.18;
+              targetY += dt * 1.15;
+              targetX = Math.sin(elapsed * 0.7) * 0.16;
             } else if (curAutoMode === 'float') {
               targetY = Math.sin(elapsed * 0.72) * 0.42;
-              targetX = Math.sin(elapsed * 0.94) * 0.16;
+              targetX = Math.sin(elapsed * 0.94) * 0.14;
             }
           }
 
           const ease = 1 - Math.exp(-dt * 10);
           rotX += (targetX - rotX) * ease;
           rotY += (targetY - rotY) * ease;
+
           if (root) {
             root.rotation.order = 'YXZ';
             root.rotation.set(rotX, rotY, 0);
@@ -380,8 +594,26 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
               .applyMatrix4(new THREE.Matrix4().copy(root.matrixWorld).invert())
               .normalize();
           }
+
+          // Smooth inverse parallax shift on full-screen EX projected backdrop!
+          if (backdropRef.current && exBackdropRef.current) {
+            const px = Math.sin(rotY) * -28;
+            const py = Math.sin(rotX) * -22;
+            backdropRef.current.style.transform = `translate3d(${px}px, ${py}px, 0) scale(1.16)`;
+          }
+
           uniforms.uTime.value = elapsed;
-          composer.render();
+
+          if (exBackdropRef.current) {
+            // Render with crisp transparent alpha over the full-screen projected EX artwork!
+            renderer.setClearColor(0x000000, 0);
+            renderer.clear();
+            renderer.render(scene, camera);
+          } else {
+            // Studio flat white mode with full UnrealBloomPass
+            renderer.setClearColor(0xffffff, 1);
+            composer.render();
+          }
         };
         animId = requestAnimationFrame(animate);
       } catch (e) {
@@ -394,7 +626,6 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
 
     loadTextures();
 
-    // Unrestricted 360-degree free orbit drag on BOTH X and Y!
     const onDown = (e: PointerEvent) => {
       if (e.button !== 0) return;
       dragging = true;
@@ -405,10 +636,8 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
     };
     const onMove = (e: PointerEvent) => {
       if (!dragging) return;
-      const dx = e.clientX - lastPos.x;
-      const dy = e.clientY - lastPos.y;
-      targetY += dx * 0.011; // Full 360° unrestricted horizontal spin!
-      targetX += dy * 0.011; // Full 360° unrestricted vertical tumble!
+      targetY += (e.clientX - lastPos.x) * 0.011;
+      targetX += (e.clientY - lastPos.y) * 0.011;
       lastPos = { x: e.clientX, y: e.clientY };
     };
     const onUp = () => {
@@ -455,7 +684,8 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
       resize();
     };
     ctrlRef.current.savePng = () => {
-      composer.render();
+      if (exBackdropRef.current) renderer.render(scene, camera);
+      else composer.render();
       const a = document.createElement('a');
       a.download = `${holo?.slug ?? card.id}-holographic.png`;
       a.href = renderer.domElement.toDataURL('image/png');
@@ -475,36 +705,92 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
       backTex.dispose();
       renderer.dispose();
     };
-  }, [card.id]);
+  }, [card.id, finish]);
+
+  const darkTheme = exBackdropOn;
 
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col bg-white text-neutral-950"
+      className={`fixed inset-0 z-50 flex flex-col overflow-hidden transition-colors duration-300 ${
+        darkTheme ? 'bg-slate-950 text-white' : 'bg-white text-neutral-950'
+      }`}
       style={{ fontFamily: 'Inter, system-ui, sans-serif' }}
     >
-      {/* Flat Quiet Studio Header */}
-      <header className="flex flex-wrap items-center justify-between gap-4 px-6 py-4">
+      {/* FULL-SCREEN PROJECTED EX CARD BACKGROUND LAYER */}
+      {exBackdropOn && (
+        <div className="pointer-events-none absolute inset-0 z-0 overflow-hidden">
+          <img
+            ref={backdropRef}
+            src={exBackdropUrl}
+            alt=""
+            className="h-full w-full object-cover transition-transform duration-100 ease-out"
+            style={{
+              transform: 'scale(1.16)',
+              filter: holo ? 'blur(10px) saturate(1.25) brightness(0.62)' : 'blur(22px) saturate(1.45) brightness(0.54)',
+            }}
+          />
+          {/* Atmospheric theater vignette + chromatic rim aura */}
+          <div
+            className="absolute inset-0"
+            style={{
+              background:
+                card.rarity === 'UR'
+                  ? 'radial-gradient(circle at 50% 50%, rgba(251,191,36,0.12) 0%, rgba(10,8,4,0.68) 65%, rgba(4,4,6,0.92) 100%)'
+                  : card.rarity === 'SAR'
+                  ? 'radial-gradient(circle at 50% 50%, rgba(52,211,153,0.14) 0%, rgba(8,14,26,0.62) 65%, rgba(2,6,18,0.92) 100%)'
+                  : 'radial-gradient(circle at 50% 50%, rgba(56,189,248,0.14) 0%, rgba(9,13,26,0.64) 65%, rgba(2,6,18,0.92) 100%)',
+            }}
+          />
+        </div>
+      )}
+
+      {/* Header */}
+      <header
+        className={`relative z-10 flex flex-wrap items-center justify-between gap-4 px-6 py-4 ${
+          darkTheme ? 'bg-gradient-to-b from-slate-950/75 to-transparent' : ''
+        }`}
+      >
         <div>
-          <div className="text-[11px] font-bold tracking-[0.22em] text-neutral-500">
-            HOLO CARD STUDIO · 360° FREE ORBIT {isMultiLayer ? '· 4-LAYER PARALLAX' : '· 3D FOIL'}
+          <div
+            className={`text-[11px] font-bold tracking-[0.22em] ${
+              darkTheme ? 'text-emerald-300/90' : 'text-neutral-500'
+            }`}
+          >
+            HOLO CARD STUDIO · 360° FREE ORBIT · {RARITY_LABELS[card.rarity]}
+            {finish !== 'normal' ? ` · ${FINISH_LABELS[finish]}` : ''}
           </div>
           <div className="mt-1 flex items-baseline gap-3">
-            <h2 className="text-xl font-extrabold tracking-tight text-neutral-950">
-              {holo?.title ?? card.zhName}
-            </h2>
-            <span className="text-xs font-medium text-neutral-500">
-              {holo?.subtitle ?? `${card.setId} · ${card.rarity}`}
-              {finish !== 'normal' ? ` · ${finish.toUpperCase()}` : ''}
+            <h2 className="text-xl font-extrabold tracking-tight">{holo?.title ?? card.zhName}</h2>
+            <span className={`text-xs font-medium ${darkTheme ? 'text-slate-300' : 'text-neutral-500'}`}>
+              {holo?.subtitle ?? `${card.setId} · ${card.cardNumber}`}
               {grade !== 'NONE' ? ` · GRADE ${grade}` : ''}
             </span>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-3 text-xs font-bold tracking-wider">
+          {isEx && (
+            <button
+              onClick={() => setExBackdropOn((v) => !v)}
+              className={`cursor-pointer rounded px-2.5 py-1 transition ${
+                exBackdropOn
+                  ? 'bg-emerald-400 text-slate-950'
+                  : 'border border-neutral-300 text-neutral-800 hover:bg-neutral-100'
+              }`}
+            >
+              EX 全屏投射：{exBackdropOn ? 'ON' : 'OFF'}
+            </button>
+          )}
           <button
             onClick={() => ctrlRef.current.setAutoMode?.(autoMode === 'spin360' ? 'off' : 'spin360')}
             className={`cursor-pointer px-2.5 py-1 ${
-              autoMode === 'spin360' ? 'bg-neutral-950 text-white' : 'bg-transparent text-neutral-900 hover:text-emerald-700'
+              autoMode === 'spin360'
+                ? darkTheme
+                  ? 'bg-white text-slate-950'
+                  : 'bg-neutral-950 text-white'
+                : darkTheme
+                ? 'text-slate-200 hover:text-emerald-300'
+                : 'text-neutral-900 hover:text-emerald-700'
             }`}
           >
             {autoMode === 'spin360' ? '360° SPINNING' : '360° SPIN'}
@@ -512,62 +798,97 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
           <button
             onClick={() => ctrlRef.current.setAutoMode?.(autoMode === 'float' ? 'off' : 'float')}
             className={`cursor-pointer px-2 py-1 ${
-              autoMode === 'float' ? 'text-emerald-700 underline underline-offset-4' : 'text-neutral-900 hover:text-emerald-700'
+              autoMode === 'float'
+                ? darkTheme
+                  ? 'text-emerald-300 underline underline-offset-4'
+                  : 'text-emerald-700 underline underline-offset-4'
+                : darkTheme
+                ? 'text-slate-200 hover:text-emerald-300'
+                : 'text-neutral-900 hover:text-emerald-700'
             }`}
           >
             FLOAT
           </button>
           <button
             onClick={() => ctrlRef.current.flip180?.()}
-            className="cursor-pointer bg-transparent px-2 py-1 text-neutral-900 hover:text-emerald-700"
+            className={`cursor-pointer px-2 py-1 ${
+              darkTheme ? 'text-slate-200 hover:text-emerald-300' : 'text-neutral-900 hover:text-emerald-700'
+            }`}
           >
             FLIP 180°
           </button>
           <button
             onClick={() => ctrlRef.current.reset?.()}
-            className="cursor-pointer bg-transparent px-2 py-1 text-neutral-900 hover:text-emerald-700"
+            className={`cursor-pointer px-2 py-1 ${
+              darkTheme ? 'text-slate-200 hover:text-emerald-300' : 'text-neutral-900 hover:text-emerald-700'
+            }`}
           >
             RESET
           </button>
           <button
             onClick={() => ctrlRef.current.savePng?.()}
-            className="cursor-pointer bg-transparent px-2 py-1 text-neutral-900 hover:text-emerald-700"
+            className={`cursor-pointer px-2 py-1 ${
+              darkTheme ? 'text-slate-200 hover:text-emerald-300' : 'text-neutral-900 hover:text-emerald-700'
+            }`}
           >
             SAVE PNG
           </button>
           <button
             onClick={onClose}
-            className="cursor-pointer bg-neutral-950 px-3.5 py-1.5 text-white hover:bg-neutral-800"
+            className={`cursor-pointer px-3.5 py-1.5 ${
+              darkTheme
+                ? 'bg-white text-slate-950 hover:bg-slate-200'
+                : 'bg-neutral-950 text-white hover:bg-neutral-800'
+            }`}
           >
             关闭返回
           </button>
         </div>
       </header>
 
-      {/* Borderless White Card Stage */}
-      <div className="relative flex-1 overflow-hidden">
+      {/* Borderless 3D Card Stage */}
+      <div className="relative z-10 flex-1 overflow-hidden">
         <div ref={stageRef} className="h-full w-full cursor-grab active:cursor-grabbing touch-none" />
         {loading && (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-white/80 text-xs font-semibold tracking-widest text-neutral-500">
+          <div
+            className={`pointer-events-none absolute inset-0 flex items-center justify-center text-xs font-semibold tracking-widest ${
+              darkTheme ? 'text-slate-300' : 'bg-white/80 text-neutral-500'
+            }`}
+          >
             LOADING 360° HOLOGRAPHIC STAGE...
           </div>
         )}
         {errorMsg && (
-          <div className="absolute inset-0 flex items-center justify-center bg-white text-sm text-rose-600">
+          <div className="absolute inset-0 flex items-center justify-center text-sm text-rose-500">
             {errorMsg}
           </div>
         )}
-        <div className="pointer-events-none absolute bottom-3 left-6 text-[11px] tracking-wider text-neutral-400">
-          360° 无死角自由拖拽旋转（正反面与金属切边）· 滚轮缩放 · 方向键微调 · {holo ? holo.edition : card.cardNumber}
+        <div
+          className={`pointer-events-none absolute bottom-3 left-6 text-[11px] tracking-wider ${
+            darkTheme ? 'text-slate-300/80' : 'text-neutral-400'
+          }`}
+        >
+          真实薄卡切面 · 360° 自由旋转拖拽 · 滚轮缩放 ·{' '}
+          {craftMode === 0 && finishMode === 0 ? '哑光纸面工艺' : `${RARITY_LABELS[card.rarity]} 专属全息工艺`}
         </div>
       </div>
 
-      {/* 4 Direct Material & Depth Sliders */}
-      <footer className="grid grid-cols-2 gap-x-8 gap-y-3 px-6 py-4 sm:grid-cols-4">
-        <label className="flex flex-col gap-1 text-[11px] font-semibold tracking-wider text-neutral-600">
+      {/* 4 Material & Depth Sliders */}
+      <footer
+        className={`relative z-10 grid grid-cols-2 gap-x-8 gap-y-3 px-6 py-4 sm:grid-cols-4 ${
+          darkTheme ? 'bg-gradient-to-t from-slate-950/85 to-transparent' : ''
+        }`}
+      >
+        <label
+          className={`flex flex-col gap-1 text-[11px] font-semibold tracking-wider ${
+            darkTheme ? 'text-slate-300' : 'text-neutral-600'
+          }`}
+        >
           <div className="flex justify-between">
             <span>FOIL 镭射强度</span>
-            <span className="font-mono text-neutral-950">{Math.round(foil * 100)}%</span>
+            <span className={`font-mono ${darkTheme ? 'text-white' : 'text-neutral-950'}`}>
+              {Math.round(foil * 100)}%
+            </span>
           </div>
           <input
             type="range"
@@ -576,14 +897,20 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
             step={0.02}
             value={foil}
             onChange={(e) => setFoil(Number(e.target.value))}
-            className="accent-neutral-950"
+            className={darkTheme ? 'accent-emerald-400' : 'accent-neutral-950'}
           />
         </label>
 
-        <label className="flex flex-col gap-1 text-[11px] font-semibold tracking-wider text-neutral-600">
+        <label
+          className={`flex flex-col gap-1 text-[11px] font-semibold tracking-wider ${
+            darkTheme ? 'text-slate-300' : 'text-neutral-600'
+          }`}
+        >
           <div className="flex justify-between">
             <span>SCALE 主体缩放</span>
-            <span className="font-mono text-neutral-950">{scale.toFixed(2)}</span>
+            <span className={`font-mono ${darkTheme ? 'text-white' : 'text-neutral-950'}`}>
+              {scale.toFixed(2)}
+            </span>
           </div>
           <input
             type="range"
@@ -593,14 +920,20 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
             value={scale}
             disabled={!isMultiLayer}
             onChange={(e) => setScale(Number(e.target.value))}
-            className="accent-neutral-950 disabled:opacity-30"
+            className={`${darkTheme ? 'accent-emerald-400' : 'accent-neutral-950'} disabled:opacity-30`}
           />
         </label>
 
-        <label className="flex flex-col gap-1 text-[11px] font-semibold tracking-wider text-neutral-600">
+        <label
+          className={`flex flex-col gap-1 text-[11px] font-semibold tracking-wider ${
+            darkTheme ? 'text-slate-300' : 'text-neutral-600'
+          }`}
+        >
           <div className="flex justify-between">
             <span>SUBJECT DEPTH 前景景深</span>
-            <span className="font-mono text-neutral-950">{depth.toFixed(2)}</span>
+            <span className={`font-mono ${darkTheme ? 'text-white' : 'text-neutral-950'}`}>
+              {depth.toFixed(2)}
+            </span>
           </div>
           <input
             type="range"
@@ -610,14 +943,20 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
             value={depth}
             disabled={!isMultiLayer}
             onChange={(e) => setDepth(Number(e.target.value))}
-            className="accent-neutral-950 disabled:opacity-30"
+            className={`${darkTheme ? 'accent-emerald-400' : 'accent-neutral-950'} disabled:opacity-30`}
           />
         </label>
 
-        <label className="flex flex-col gap-1 text-[11px] font-semibold tracking-wider text-neutral-600">
+        <label
+          className={`flex flex-col gap-1 text-[11px] font-semibold tracking-wider ${
+            darkTheme ? 'text-slate-300' : 'text-neutral-600'
+          }`}
+        >
           <div className="flex justify-between">
             <span>BG DEPTH 背景景深</span>
-            <span className="font-mono text-neutral-950">{bgDepth.toFixed(2)}</span>
+            <span className={`font-mono ${darkTheme ? 'text-white' : 'text-neutral-950'}`}>
+              {bgDepth.toFixed(2)}
+            </span>
           </div>
           <input
             type="range"
@@ -627,7 +966,7 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
             value={bgDepth}
             disabled={!isMultiLayer}
             onChange={(e) => setBgDepth(Number(e.target.value))}
-            className="accent-neutral-950 disabled:opacity-30"
+            className={`${darkTheme ? 'accent-emerald-400' : 'accent-neutral-950'} disabled:opacity-30`}
           />
         </label>
       </footer>

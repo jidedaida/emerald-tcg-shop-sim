@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Zap, Eye, Coins, Check, Volume2, VolumeX, RotateCw } from 'lucide-react';
 import type { MarketEvent, OwnedCard, Rarity, SetId } from '../types';
-import { CATALOG, SET_DEFINITIONS } from '../data/catalog';
+import { CATALOG, SET_DEFINITIONS, tcgdexImg } from '../data/catalog';
 import {
   getBulkSellPrice,
   getCardMarketPrice,
@@ -318,6 +318,18 @@ export const PackOpener: React.FC<Props> = ({
   };
 
   const dragRatio = Math.min(1, Math.hypot(dragOffset.x, dragOffset.y) / 140);
+  const currentIsEx =
+    isFlipped &&
+    currentTpl &&
+    (['RR', 'SR', 'SSR', 'SAR', 'UR'].includes(currentTpl.rarity) ||
+      /\bex\b/i.test(currentTpl.zhName) ||
+      /\bex\b/i.test(currentTpl.enName));
+  const currentExBgUrl =
+    currentIsEx && currentTpl
+      ? currentTpl.holoStudio
+        ? `${currentTpl.holoStudio.basePath}/assets/background.png`
+        : tcgdexImg(currentTpl.image, 'high')
+      : null;
   const currentIsJackpot =
     isFlipped &&
     currentTpl &&
@@ -327,10 +339,33 @@ export const PackOpener: React.FC<Props> = ({
 
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/94 p-3 sm:p-4 backdrop-blur-md">
+      {/* FULL-SCREEN PROJECTED EX CARD BACKGROUND BEHIND THE REVEAL MODAL */}
+      {stage === 'revealing' && currentExBgUrl && (
+        <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden transition-opacity duration-500">
+          <img
+            src={currentExBgUrl}
+            alt=""
+            className="h-full w-full scale-110 object-cover opacity-70 transition-all duration-700"
+            style={{
+              filter: currentTpl?.holoStudio
+                ? 'blur(12px) saturate(1.3) brightness(0.62)'
+                : 'blur(24px) saturate(1.5) brightness(0.52)',
+            }}
+          />
+          <div
+            className="absolute inset-0"
+            style={{
+              background:
+                'radial-gradient(circle at 50% 50%, rgba(16,185,129,0.12) 0%, rgba(2,6,23,0.68) 68%, rgba(2,6,23,0.92) 100%)',
+            }}
+          />
+        </div>
+      )}
+
       <div
-        className={`relative flex max-h-[94vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-700/80 bg-slate-900 shadow-2xl ${
-          revealShake ? 'animate-hit-shake' : ''
-        }`}
+        className={`relative z-10 flex max-h-[94vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-700/80 ${
+          stage === 'revealing' && currentExBgUrl ? 'bg-slate-950/60 backdrop-blur-sm' : 'bg-slate-900'
+        } shadow-2xl ${revealShake ? 'animate-hit-shake' : ''}`}
       >
         {/* Top Banner */}
         <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3">

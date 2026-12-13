@@ -450,7 +450,7 @@ export const ThreeBoosterPack: React.FC<Props> = ({
       roughness: 0.2,
     });
     const stackMats = [cardEdgeMat, cardEdgeMat, cardEdgeMat, cardEdgeMat, cardBackMat, cardBackMat];
-    const innerStackMesh = new THREE.Mesh(new THREE.BoxGeometry(2.15, 3.22, 0.16), stackMats);
+    const innerStackMesh = new THREE.Mesh(new THREE.BoxGeometry(2.15, 3.22, 0.055), stackMats);
     innerStackGroup.add(innerStackMesh);
     innerStackGroup.position.set(0, -0.22, 0);
     innerStackGroup.visible = false;

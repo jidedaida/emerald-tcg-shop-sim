@@ -29,15 +29,42 @@ const RARITY_BADGE: Record<Rarity, string> = {
 };
 
 const BORDER_GLOW: Partial<Record<Rarity, string>> = {
-  RR: 'ring-1 ring-indigo-400/75',
-  ACE: 'ring-2 ring-pink-500/85 shadow-pink-500/25',
+  R: 'ring-1 ring-sky-400/60',
+  RR: 'ring-2 ring-indigo-400/80 shadow-indigo-500/20',
+  ACE: 'ring-2 ring-pink-500/90 shadow-pink-500/30',
   AR: 'ring-2 ring-teal-400/85 shadow-teal-400/25',
   SR: 'ring-2 ring-purple-400/90 shadow-purple-500/30',
-  S: 'ring-2 ring-cyan-400/85',
+  S: 'ring-2 ring-cyan-300/85',
   SSR: 'ring-2 ring-fuchsia-400/90 shadow-fuchsia-500/35',
   SAR: 'ring-2 ring-amber-300 shadow-lg shadow-amber-400/35',
-  UR: 'ring-2 ring-yellow-400 shadow-lg shadow-yellow-400/40',
+  UR: 'ring-2 ring-yellow-400 shadow-lg shadow-yellow-400/45',
 };
+
+function getRarityFoilOverlay(rarity: Rarity): { className: string; opacity: number } | null {
+  switch (rarity) {
+    case 'C':
+    case 'U':
+      return null; // Matte cardstock paper unless Reverse/PokéBall/MasterBall finish!
+    case 'R':
+      return { className: 'holo-tier-r', opacity: 0.44 };
+    case 'RR':
+      return { className: 'holo-tier-rr', opacity: 0.56 };
+    case 'ACE':
+      return { className: 'holo-tier-ace', opacity: 0.66 };
+    case 'AR':
+      return { className: 'holo-tier-ar', opacity: 0.46 };
+    case 'S':
+      return { className: 'holo-tier-shiny', opacity: 0.58 };
+    case 'SR':
+      return { className: 'holo-tier-sr', opacity: 0.62 };
+    case 'SSR':
+      return { className: 'holo-tier-shiny', opacity: 0.72 };
+    case 'SAR':
+      return { className: 'holo-tier-sar', opacity: 0.72 };
+    case 'UR':
+      return { className: 'holo-tier-ur', opacity: 0.84 };
+  }
+}
 
 export const CardTile: React.FC<Props> = ({
   card,
@@ -52,9 +79,8 @@ export const CardTile: React.FC<Props> = ({
   const [tilt, setTilt] = useState({ rx: 0, ry: 0, mx: 50, my: 50, active: false });
   const [imgErr, setImgErr] = useState(false);
 
-  const isRainbowHolo = ['AR', 'SR', 'SSR', 'SAR', 'S'].includes(card.rarity);
-  const isVerticalHolo = ['R', 'RR', 'ACE'].includes(card.rarity);
-  const hasAnyHolo = isRainbowHolo || isVerticalHolo || card.rarity === 'UR' || finish !== 'normal';
+  const rarityFoil = getRarityFoilOverlay(card.rarity);
+  const hasAnyHolo = Boolean(rarityFoil) || finish !== 'normal';
 
   const onMove = (e: React.MouseEvent<HTMLDivElement>) => {
     if (disableTilt) return;
@@ -96,12 +122,14 @@ export const CardTile: React.FC<Props> = ({
         onMouseMove={onMove}
         onMouseLeave={() => setTilt({ rx: 0, ry: 0, mx: 50, my: 50, active: false })}
         onClick={onInspect3D}
-        title={onInspect3D ? '点击进入 3D Holo Card Studio 全息鉴赏' : undefined}
+        title={onInspect3D ? '点击进入 360° 自由旋转 3D 全息鉴赏' : undefined}
       >
         <div
           className={`card-holo-inner relative h-full w-full overflow-hidden rounded-lg bg-slate-950 ${
             finish === 'masterball'
-              ? 'ring-2 ring-fuchsia-400 shadow-lg shadow-fuchsia-500/35'
+              ? 'ring-2 ring-fuchsia-400 shadow-lg shadow-fuchsia-500/40'
+              : finish === 'pokeball'
+              ? 'ring-1 ring-rose-300/80'
               : BORDER_GLOW[card.rarity] ?? 'ring-1 ring-slate-700'
           }`}
           style={
@@ -158,28 +186,31 @@ export const CardTile: React.FC<Props> = ({
             </div>
           )}
 
-          {/* Pointer-tracked multi-tier holographic overlays (pokemon-cards-css inspired) */}
-          {card.rarity === 'UR' && (
-            <div className="holo-foil-gold pointer-events-none absolute inset-0" style={{ opacity: 0.82 }} />
-          )}
-          {card.rarity !== 'UR' && isRainbowHolo && (
+          {/* 1. True Rarity-Tiered Craftsmanship Layer */}
+          {rarityFoil ? (
             <div
-              className="holo-foil-rainbow pointer-events-none absolute inset-0"
-              style={{ opacity: card.rarity === 'SAR' || card.rarity === 'SSR' ? 0.68 : 0.46 }}
+              className={`${rarityFoil.className} pointer-events-none absolute inset-0`}
+              style={{ opacity: rarityFoil.opacity }}
             />
+          ) : (
+            finish === 'normal' && <div className="holo-matte-paper pointer-events-none absolute inset-0" />
           )}
-          {card.rarity !== 'UR' && !isRainbowHolo && isVerticalHolo && (
-            <div className="holo-foil-vertical pointer-events-none absolute inset-0" style={{ opacity: 0.42 }} />
-          )}
+
+          {/* 2. True Full-Card Tiled Watermark Foil Layer (Poké Ball / Master Ball / Mirror) */}
           {finish === 'masterball' && (
-            <div className="holo-foil-masterball pointer-events-none absolute inset-0" />
+            <div className="holo-pattern-masterball pointer-events-none absolute inset-0" />
           )}
           {finish === 'pokeball' && (
-            <div className="holo-foil-pokeball pointer-events-none absolute inset-0" />
+            <div className="holo-pattern-pokeball pointer-events-none absolute inset-0" />
           )}
+          {finish === 'mirror' && (
+            <div className="holo-pattern-mirror pointer-events-none absolute inset-0" />
+          )}
+
+          {/* 3. Pointer-tracked specular highlight */}
           {hasAnyHolo && <div className="holo-glare pointer-events-none absolute inset-0" />}
 
-          {/* Top-left Rarity Badge */}
+          {/* Top-left Rarity & Finish Badges */}
           <div className="absolute top-1.5 left-1.5 flex flex-wrap gap-1">
             <span className={`rounded px-1.5 py-0.5 text-[10px] font-black shadow ${RARITY_BADGE[card.rarity]}`}>
               {card.rarity}
