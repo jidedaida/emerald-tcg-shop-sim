@@ -143,11 +143,11 @@ export function getShopLevel(repXp: number): number {
 }
 
 export function getShelfCapacity(upgrades: UpgradeState): number {
-  return [8, 16, 28, 45, 64][Math.min(4, Math.max(0, upgrades.shelfLv - 1))];
+  return [12, 20, 32, 48, 64][Math.min(4, Math.max(0, upgrades.shelfLv - 1))];
 }
 
 export function getDisplayCapacity(upgrades: UpgradeState): number {
-  return [2, 4, 8, 12][Math.min(3, Math.max(0, upgrades.displayLv - 1))];
+  return [4, 8, 12, 16][Math.min(3, Math.max(0, upgrades.displayLv - 1))];
 }
 
 export function getWholesaleDiscount(upgrades: UpgradeState): number {
@@ -176,21 +176,21 @@ export function getDisplayCaseStats(state: GameState): {
   const ledMult = state.upgrades.displayLv >= 4 ? 1.2 : 1.0;
   const effectiveValue = totalValue * ledMult;
 
-  const visitorBonus = Math.floor(2.5 * Math.log(1 + effectiveValue / 50));
-  let repToleranceBonus = 0;
+  const visitorBonus = Math.floor(2.8 * Math.log(1 + effectiveValue / 35));
+  let repToleranceBonus = 0.02; // Gentle base tolerance so early shop sells smoothly
   let vipWeightMult = 1.0;
-  if (effectiveValue >= 5000) {
+  if (effectiveValue >= 2000) {
+    repToleranceBonus = 0.10;
+    vipWeightMult = 2.5;
+  } else if (effectiveValue >= 700) {
     repToleranceBonus = 0.08;
-    vipWeightMult = 2.4;
-  } else if (effectiveValue >= 1500) {
+    vipWeightMult = 1.9;
+  } else if (effectiveValue >= 250) {
     repToleranceBonus = 0.06;
-    vipWeightMult = 1.8;
-  } else if (effectiveValue >= 600) {
+    vipWeightMult = 1.5;
+  } else if (effectiveValue >= 80) {
     repToleranceBonus = 0.04;
-    vipWeightMult = 1.4;
-  } else if (effectiveValue >= 200) {
-    repToleranceBonus = 0.02;
-    vipWeightMult = 1.15;
+    vipWeightMult = 1.25;
   }
 
   return { totalValue, effectiveValue, visitorBonus, repToleranceBonus, vipWeightMult };
@@ -659,9 +659,9 @@ export function pickMarketEvent(day: number, excludeId?: string): MarketEvent {
 export function simulateShopDay(state: GameState): GameState {
   const shopLv = getShopLevel(state.repXp);
   const displayStats = getDisplayCaseStats(state);
-  const baseVisitors = Math.ceil(6 + (shopLv - 1) * 1.45);
-  const tableBonus = [0, 2, 3, 5][state.upgrades.battleTableLv];
-  const billboardBonus = state.upgrades.billboard ? 4 : 0;
+  const baseVisitors = Math.ceil(9 + (shopLv - 1) * 1.8);
+  const tableBonus = [0, 2, 4, 6][state.upgrades.battleTableLv];
+  const billboardBonus = state.upgrades.billboard ? 5 : 0;
   const totalVisitors = baseVisitors + displayStats.visitorBonus + tableBonus + billboardBonus;
 
   const unlockedArchs = CUSTOMER_ARCHETYPES.filter((a) => a.unlockLv <= shopLv);
@@ -711,33 +711,38 @@ export function simulateShopDay(state: GameState): GameState {
     });
 
     if (candidates.length === 0) continue;
-    const chosen = pickRandom(candidates);
-    const card = cardByUid.get(chosen.cardUid)!;
-    const tpl = CATALOG.byId[card.templateId]!;
-    const pBuy = getBuyProbability(chosen.priceRatio, cust, displayStats.repToleranceBonus);
-    if (Math.random() < pBuy) {
-      soldUids.add(chosen.cardUid);
-      const marketPrice = getCardMarketPrice(card, state.activeEvent);
-      const soldPrice = Math.round(marketPrice * chosen.priceRatio * 100) / 100;
-      grossSales += soldPrice;
-      repGained += Math.max(2, Math.round(RARITY_ORDER[tpl.rarity] * 2.5));
-      sales.push({
-        day: state.day,
-        cardName: tpl.zhName,
-        rarity: tpl.rarity,
-        finish: card.finish,
-        grade: card.grade,
-        customerName: cust.name,
-        marketPrice,
-        soldPrice,
-        priceRatio: chosen.priceRatio,
-      });
+    // Visitors can buy up to 2 cards on a good shopping trip so shelves turn over briskly!
+    const picks = candidates.sort(() => Math.random() - 0.5).slice(0, 2);
+    for (const chosen of picks) {
+      if (soldUids.has(chosen.cardUid)) continue;
+      const card = cardByUid.get(chosen.cardUid)!;
+      const tpl = CATALOG.byId[card.templateId]!;
+      const pBuy = getBuyProbability(chosen.priceRatio, cust, displayStats.repToleranceBonus);
+      if (Math.random() < pBuy) {
+        soldUids.add(chosen.cardUid);
+        const marketPrice = getCardMarketPrice(card, state.activeEvent);
+        const soldPrice = Math.round(marketPrice * chosen.priceRatio * 100) / 100;
+        grossSales += soldPrice;
+        repGained += Math.max(3, Math.round(RARITY_ORDER[tpl.rarity] * 3.0));
+        sales.push({
+          day: state.day,
+          cardName: tpl.zhName,
+          rarity: tpl.rarity,
+          finish: card.finish,
+          grade: card.grade,
+          customerName: cust.name,
+          marketPrice,
+          soldPrice,
+          priceRatio: chosen.priceRatio,
+        });
+      }
     }
   }
 
   const nextDay = state.day + 1;
-  const tableIncome = [0, 12, 28, 60][state.upgrades.battleTableLv];
-  const maintenanceCost = shopLv <= 3 ? 0 : Math.min(25, (shopLv - 3) * 3);
+  const tableIncome = [0, 15, 35, 75][state.upgrades.battleTableLv];
+  // Very light electricity bill: $0 for Lv.1-Lv.5, only $1~$7/day for Lv.6-Lv.12!
+  const maintenanceCost = shopLv <= 5 ? 0 : Math.min(7, shopLv - 5);
   const netCashFlow = Math.round((grossSales + tableIncome - maintenanceCost) * 100) / 100;
 
   let newInventory = state.inventory.filter((c) => !soldUids.has(c.uid));
@@ -952,7 +957,7 @@ export function createInitialState(): GameState {
   const nextEvent = pickMarketEvent(4, activeEvent.id);
   return {
     day: 1,
-    cash: 150,
+    cash: 220,
     repXp: 0,
     totalRevenue: 0,
     totalPacksOpened: 0,

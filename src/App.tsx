@@ -1348,7 +1348,7 @@ export default function App() {
                 <UpgradeRow
                   title={`单卡货架扩容 (Lv.${state.upgrades.shelfLv}/5 · 当前 ${shelfCap} 格)`}
                   desc="扩容同时在售单卡数，解决拆盒爆仓痛点"
-                  cost={[120, 380, 950, 2400][state.upgrades.shelfLv - 1]}
+                  cost={[90, 280, 720, 1800][state.upgrades.shelfLv - 1]}
                   maxed={state.upgrades.shelfLv >= 5}
                   cash={state.cash}
                   onBuy={(cost) => buyUpgrade(cost, (u) => ({ ...u, shelfLv: u.shelfLv + 1 }), '单卡货架扩容')}
@@ -1356,8 +1356,8 @@ export default function App() {
 
                 <UpgradeRow
                   title={`镇店展示柜升级 (Lv.${state.upgrades.displayLv}/4 · 当前 ${displayCap} 格)`}
-                  desc="扩容镇店展示柜，Lv.4 解锁 LED 防紫外线 (+20% 声望估值)"
-                  cost={[180, 600, 1800][state.upgrades.displayLv - 1]}
+                  desc="初始 4 格，扩容至 8/12/16 格，Lv.4 解锁 LED 防紫外线 (+20% 声望估值)"
+                  cost={[140, 460, 1350][state.upgrades.displayLv - 1]}
                   maxed={state.upgrades.displayLv >= 4}
                   cash={state.cash}
                   onBuy={(cost) => buyUpgrade(cost, (u) => ({ ...u, displayLv: u.displayLv + 1 }), '镇店展示柜升级')}
@@ -1365,8 +1365,8 @@ export default function App() {
 
                 <UpgradeRow
                   title={`PTCG 对战桌设施 (Lv.${state.upgrades.battleTableLv}/3)`}
-                  desc="每日提供 $12/$28/$60 场地费并额外吸引竞技党秒收 RR/ACE 卡"
-                  cost={[300, 900, 2200][state.upgrades.battleTableLv]}
+                  desc="每日提供 $15/$35/$75 场地费并额外吸引竞技党秒收 RR/ACE 卡"
+                  cost={[220, 720, 1750][state.upgrades.battleTableLv]}
                   maxed={state.upgrades.battleTableLv >= 3}
                   cash={state.cash}
                   onBuy={(cost) => buyUpgrade(cost, (u) => ({ ...u, battleTableLv: u.battleTableLv + 1 }), 'PTCG 对战桌')}
@@ -1412,7 +1412,7 @@ export default function App() {
                 <UpgradeRow
                   title="批量 Bulk 整理盒"
                   desc="一键 Bulk 清理普通卡时自动保留 1 张底卡，只卖多余重复卡"
-                  cost={80}
+                  cost={50}
                   maxed={state.upgrades.bulkBox}
                   cash={state.cash}
                   onBuy={(cost) => buyUpgrade(cost, (u) => ({ ...u, bulkBox: true }), '批量 Bulk 整理盒')}
@@ -1465,7 +1465,7 @@ export default function App() {
                   </span>
                   <button
                     onClick={() => {
-                      if (window.confirm('确定清空当前存档并重新从 Day 1 ($150) 开始吗？')) {
+                      if (window.confirm('确定清空当前存档并重新从 Day 1 ($220) 开始吗？')) {
                         const fresh = createInitialState();
                         setState(fresh);
                         showToast('已重置存档！');

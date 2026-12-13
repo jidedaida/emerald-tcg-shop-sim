@@ -130,7 +130,7 @@ export const PackOpener: React.FC<Props> = ({
   const [muted, setMuted] = useState(packSfx.muted);
 
   // Fan-splay state (0 = tightly stacked face-down, 1 = fully fanned showing every back edge!)
-  const [fanSpread, setFanSpread] = useState(0.06);
+  const [fanSpread, setFanSpread] = useState(0);
   const [hoveredFanIdx, setHoveredFanIdx] = useState<number | null>(null);
   const fanDragRef = useRef<{ startX: number; startSpread: number } | null>(null);
   const lastFanTickRef = useRef(0);
@@ -473,11 +473,11 @@ export const PackOpener: React.FC<Props> = ({
             packCount={packs.length}
             hasJackpot={packHasJackpot || hasGodPack}
             onTearComplete={() => {
-              setFanSpread(0.08);
+              setFanSpread(0);
               setHoveredFanIdx(null);
               setCardIdx(0);
               setIsFlipped(false);
-              setStage('fan_peek'); // Emerges FACE-DOWN ready for slow fan-splay or fast open!
+              setStage('fan_peek'); // Emerges FACE-DOWN at 0% spread ready for slow fan-splay or fast open!
             }}
           />
         )}
