@@ -63,16 +63,18 @@ export const ShopTab: React.FC<Props> = ({
               <p className="text-xs text-slate-200">{state.pendingVipOffer.description}</p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2.5">
             <button
+              type="button"
               onClick={onAcceptVipOffer}
-              className="cursor-pointer rounded-xl bg-amber-400 px-4 py-2 text-xs font-black text-slate-950 hover:bg-amber-300"
+              className="min-h-[44px] cursor-pointer rounded-xl bg-amber-400 px-4 py-2 text-sm font-black text-slate-950 hover:bg-amber-300 transition"
             >
-              立即成交 +${state.pendingVipOffer.offerPrice.toFixed(2)}
+              ◆ 立即成交 +${state.pendingVipOffer.offerPrice.toFixed(2)}
             </button>
             <button
+              type="button"
               onClick={onDeclineVipOffer}
-              className="cursor-pointer rounded-xl border border-slate-700 px-3 py-2 text-xs text-slate-300 hover:bg-slate-800"
+              className="min-h-[44px] cursor-pointer rounded-xl border border-slate-700 px-4 py-2 text-sm font-bold text-slate-200 hover:bg-slate-800 transition"
             >
               婉拒保留
             </button>
@@ -186,28 +188,30 @@ export const ShopTab: React.FC<Props> = ({
           </div>
           <div className="flex flex-wrap gap-2">
             <button
+              type="button"
               onClick={onQuickListTopCards}
-              className="cursor-pointer rounded-xl bg-emerald-500/20 border border-emerald-500/40 px-3 py-1.5 text-xs font-bold text-emerald-300 hover:bg-emerald-500/30"
+              className="min-h-[42px] cursor-pointer rounded-xl bg-emerald-500/20 border border-emerald-500/45 px-4 py-2 text-xs sm:text-sm font-bold text-emerald-200 hover:bg-emerald-500/30 transition"
             >
               + 自动上架高价闲置卡
             </button>
             {state.upgrades.smartPricer && state.shelf.length > 0 && (
               <button
+                type="button"
                 onClick={onSmartPriceAll}
-                className="cursor-pointer rounded-xl bg-amber-400/20 border border-amber-400/40 px-3 py-1.5 text-xs font-bold text-amber-200 hover:bg-amber-400/30"
+                className="min-h-[42px] cursor-pointer rounded-xl bg-amber-400/20 border border-amber-400/50 px-4 py-2 text-xs sm:text-sm font-bold text-amber-200 hover:bg-amber-400/30 transition"
               >
-                ✨ 一键智能最优定价
+                ★ 一键智能最优定价
               </button>
             )}
           </div>
         </div>
 
         {state.shelf.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-slate-700 py-10 text-center text-xs text-slate-400">
+          <div className="rounded-xl border border-dashed border-slate-700 py-10 text-center text-sm text-slate-400">
             货架空空如也！点击上方「自动上架高价闲置卡」或前往【卡册库存】挑选卡牌上架。
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
             {state.shelf.map((listing) => {
               const card = cardByUid.get(listing.cardUid);
               if (!card) return null;
@@ -215,6 +219,7 @@ export const ShopTab: React.FC<Props> = ({
               const mPrice = getCardMarketPrice(card, state.activeEvent);
               const askPrice = mPrice * listing.priceRatio;
               const fb = getPriceTierFeedback(card, listing.priceRatio, displayStats.repToleranceBonus, shopLv);
+              const tierShape = fb.chancePct >= 60 ? '◆' : fb.chancePct >= 30 ? '●' : '▲';
               return (
                 <CardTile
                   key={listing.cardUid}
@@ -225,36 +230,41 @@ export const ShopTab: React.FC<Props> = ({
                   compact
                   onInspect3D={() => onInspect3D({ card: tpl, finish: card.finish, grade: card.grade })}
                   footer={
-                    <div className="space-y-1.5 border-t border-slate-800 pt-2">
-                      <div className="flex items-center justify-between text-[10px]">
-                        <span className={`font-bold ${fb.color}`}>{fb.label}</span>
-                        <span className="text-slate-400">
-                          {fb.targetName} 日成交约 {fb.chancePct}%
+                    <div className="space-y-2 border-t border-slate-800 pt-2">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className={`font-bold ${fb.color}`}>
+                          <span aria-hidden="true" className="mr-0.5">{tierShape}</span>
+                          {fb.label}
+                        </span>
+                        <span className="text-slate-300 font-medium">
+                          {fb.targetName} {fb.chancePct}%
                         </span>
                       </div>
                       {fb.lockedWarning && (
-                        <div className="flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-200">
-                          <AlertTriangle className="h-3 w-3 shrink-0" />
+                        <div className="flex items-center gap-1 rounded-lg bg-amber-500/15 px-2 py-1 text-xs text-amber-200">
+                          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                           <span>{fb.lockedWarning}（建议先放展柜攒声望）</span>
                         </div>
                       )}
                       <input
                         type="range"
+                        aria-label={`调整 ${tpl.zhName} 标价倍率`}
                         min={0.9}
                         max={1.35}
                         step={0.01}
                         value={listing.priceRatio}
                         onChange={(e) => onUpdateShelfPrice(listing.cardUid, Number(e.target.value))}
-                        className="w-full accent-emerald-400"
+                        className="h-6 w-full cursor-pointer accent-emerald-400"
                       />
-                      <div className="flex items-center justify-between text-[10px] text-slate-400">
+                      <div className="flex items-center justify-between text-xs text-slate-300">
                         <span>
                           市价 ${mPrice.toFixed(2)} ×{' '}
                           <strong className="text-white">{Math.round(listing.priceRatio * 100)}%</strong>
                         </span>
                         <button
+                          type="button"
                           onClick={() => onUnlist(listing.cardUid)}
-                          className="cursor-pointer text-rose-400 hover:underline"
+                          className="min-h-[34px] cursor-pointer rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 py-1 text-xs font-bold text-rose-300 hover:bg-rose-500/20 transition"
                         >
                           下架
                         </button>

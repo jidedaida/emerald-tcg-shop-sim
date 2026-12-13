@@ -123,14 +123,15 @@ export const InventoryTab: React.FC<Props> = ({
             ).map(([k, label]) => (
               <button
                 key={k}
+                type="button"
                 onClick={() => {
                   setRarityFilter(k);
                   setVisibleCount(PAGE_SIZE);
                 }}
-                className={`cursor-pointer rounded-lg px-2.5 py-1 text-xs font-bold ${
+                className={`min-h-[38px] cursor-pointer rounded-xl px-3 py-1.5 text-xs font-bold transition ${
                   rarityFilter === k
                     ? 'bg-emerald-500 text-slate-950'
-                    : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                    : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
                 }`}
               >
                 {label}
@@ -139,10 +140,11 @@ export const InventoryTab: React.FC<Props> = ({
           </div>
 
           <button
+            type="button"
             onClick={onBulkClearCommons}
-            className="flex cursor-pointer items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-bold text-amber-200 hover:bg-amber-500/25"
+            className="flex min-h-[42px] cursor-pointer items-center gap-1.5 rounded-xl border border-amber-500/45 bg-amber-500/15 px-4 py-2 text-xs sm:text-sm font-bold text-amber-200 hover:bg-amber-500/25 transition"
           >
-            <Coins className="h-3.5 w-3.5" />
+            <Coins className="h-4 w-4" />
             一键 Bulk 清理 C/U 普通卡 (65%)
           </button>
         </div>
@@ -150,7 +152,7 @@ export const InventoryTab: React.FC<Props> = ({
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/70 pt-2.5">
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative">
-              <Search className="pointer-events-none absolute top-2 left-2.5 h-3.5 w-3.5 text-slate-500" />
+              <Search className="pointer-events-none absolute top-3 left-3 h-4 w-4 text-slate-400" />
               <input
                 value={query}
                 onChange={(e) => {
@@ -158,7 +160,7 @@ export const InventoryTab: React.FC<Props> = ({
                   setVisibleCount(PAGE_SIZE);
                 }}
                 placeholder="搜宝可梦名 / 编号..."
-                className="w-44 rounded-lg border border-slate-700 bg-slate-950 py-1 pr-3 pl-8 text-xs text-white"
+                className="min-h-[40px] w-48 rounded-xl border border-slate-700 bg-slate-950 py-1.5 pr-3 pl-9 text-xs sm:text-sm text-white"
               />
             </div>
 
@@ -168,7 +170,7 @@ export const InventoryTab: React.FC<Props> = ({
                 setSetFilter(e.target.value as 'ALL' | SetId);
                 setVisibleCount(PAGE_SIZE);
               }}
-              className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-200"
+              className="min-h-[40px] rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs sm:text-sm text-slate-100"
             >
               <option value="ALL">全部卡弹</option>
               {SET_DEFINITIONS.map((s) => (
@@ -181,7 +183,7 @@ export const InventoryTab: React.FC<Props> = ({
             <select
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as 'price' | 'rarity' | 'dex')}
-              className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-200"
+              className="min-h-[40px] rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs sm:text-sm text-slate-100"
             >
               <option value="price">按市场价从高到低</option>
               <option value="rarity">按稀有度排序</option>
@@ -189,14 +191,15 @@ export const InventoryTab: React.FC<Props> = ({
             </select>
 
             <button
+              type="button"
               onClick={() => setStackIdentical((v) => !v)}
-              className={`flex cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-bold ${
+              className={`flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
                 stackIdentical
-                  ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
-                  : 'border-slate-700 bg-slate-950 text-slate-400'
+                  ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+                  : 'border-slate-700 bg-slate-950 text-slate-300 hover:bg-slate-800'
               }`}
             >
-              <Layers className="h-3.5 w-3.5" />
+              <Layers className="h-4 w-4" />
               {stackIdentical ? '同类折叠：开' : '同类折叠：关'}
             </button>
           </div>
@@ -231,52 +234,59 @@ export const InventoryTab: React.FC<Props> = ({
                   compact
                   onInspect3D={() => onInspect3D({ card: tpl, finish: card.finish, grade: card.grade })}
                   footer={
-                    <div className="grid grid-cols-2 gap-1 text-[10px]">
+                    <div className="grid grid-cols-2 gap-1.5 text-xs">
                       {isListed ? (
                         <button
+                          type="button"
                           onClick={() => onUnlist(card.uid)}
-                          className="col-span-2 cursor-pointer rounded bg-sky-500/20 py-1 font-bold text-sky-300"
+                          className="col-span-2 min-h-[36px] cursor-pointer rounded-lg bg-sky-500/20 px-2 py-1.5 font-bold text-sky-200 hover:bg-sky-500/30 transition"
                         >
-                          货架在售中 (点此下架)
+                          ◆ 货架在售中 (下架)
                         </button>
                       ) : card.inDisplayCase ? (
                         <button
+                          type="button"
                           onClick={() => onToggleDisplayCase(card)}
-                          className="col-span-2 cursor-pointer rounded bg-amber-500/20 py-1 font-bold text-amber-300"
+                          className="col-span-2 min-h-[36px] cursor-pointer rounded-lg bg-amber-500/20 px-2 py-1.5 font-bold text-amber-200 hover:bg-amber-500/30 transition"
                         >
-                          🏆 展示柜锁定 (取出)
+                          ★ 展示柜锁定 (取出)
                         </button>
                       ) : (
                         <>
                           <button
+                            type="button"
                             onClick={() => onListOnShelf(card)}
-                            className="cursor-pointer rounded bg-emerald-500/20 py-1 font-bold text-emerald-300 hover:bg-emerald-500/30"
+                            className="min-h-[36px] cursor-pointer rounded-lg bg-emerald-500/20 py-1.5 font-bold text-emerald-200 hover:bg-emerald-500/30 transition"
                           >
                             上架零售
                           </button>
                           <button
+                            type="button"
                             onClick={() => onQuickSellCard(card)}
-                            className="cursor-pointer rounded bg-slate-800 py-1 font-bold text-slate-300 hover:bg-slate-700"
+                            className="min-h-[36px] cursor-pointer rounded-lg bg-slate-800 py-1.5 font-bold text-slate-200 hover:bg-slate-700 transition"
                           >
                             快卖 ${bulkP.toFixed(2)}
                           </button>
                           <button
+                            type="button"
                             onClick={() => onToggleDisplayCase(card)}
-                            className="cursor-pointer rounded bg-amber-500/15 py-1 font-bold text-amber-200 hover:bg-amber-500/25"
+                            className="min-h-[36px] cursor-pointer rounded-lg bg-amber-500/15 py-1.5 font-bold text-amber-200 hover:bg-amber-500/25 transition"
                           >
                             锁入展柜
                           </button>
                           {card.grade === 'NONE' ? (
                             <button
+                              type="button"
                               onClick={() => onSubmitGrading(card, false)}
-                              className="cursor-pointer rounded bg-indigo-500/20 py-1 font-bold text-indigo-300 hover:bg-indigo-500/30"
+                              className="min-h-[36px] cursor-pointer rounded-lg bg-indigo-500/20 py-1.5 font-bold text-indigo-200 hover:bg-indigo-500/30 transition"
                             >
                               {state.freeGradingVouchers > 0 ? '免费送检' : `评级 $${gradingFee}`}
                             </button>
                           ) : (
                             <button
+                              type="button"
                               onClick={() => onInspect3D({ card: tpl, finish: card.finish, grade: card.grade })}
-                              className="cursor-pointer rounded bg-white/10 py-1 font-bold text-white"
+                              className="min-h-[36px] cursor-pointer rounded-lg bg-white/15 py-1.5 font-bold text-white hover:bg-white/25 transition"
                             >
                               3D 砖鉴赏
                             </button>

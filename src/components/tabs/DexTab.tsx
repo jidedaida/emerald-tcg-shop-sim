@@ -1,9 +1,10 @@
-import React, { useDeferredValue, useMemo, useState } from 'react';
+import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, Eye, Search, X } from 'lucide-react';
 import type { CardTemplate, Finish, GameState, GradeRank } from '../../types';
 import { ACTIVE_DEX_COUNT, CATALOG, DEFERRED_POKEMON, tcgdexImg } from '../../data/catalog';
 import { ZH_POKEMON_NAMES } from '../../data/zhNames';
 import { ACHIEVEMENTS, FINISH_LABELS, RARITY_LABELS, RARITY_ORDER } from '../../engine/economy';
+import { packSfx } from '../../utils/sfx';
 import { CardTile } from '../CardTile';
 
 interface Props {
@@ -17,6 +18,19 @@ export const DexTab: React.FC<Props> = ({ state, onClaimAchievement, onInspect3D
   const deferredQuery = useDeferredValue(dexQuery);
   const [dexFilter, setDexFilter] = useState<'all' | 'hoenn' | 'found' | 'missing'>('all');
   const [selectedDexId, setSelectedDexId] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (selectedDexId === null) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        packSfx.playUiBack();
+        setSelectedDexId(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selectedDexId]);
 
   const discoveredDexSet = useMemo(() => new Set(state.discoveredDex), [state.discoveredDex]);
   const discoveredCardSet = useMemo(() => new Set(state.discoveredCards), [state.discoveredCards]);
@@ -146,15 +160,21 @@ export const DexTab: React.FC<Props> = ({ state, onClaimAchievement, onInspect3D
               [
                 ['all', '全部 386'],
                 ['hoenn', '丰缘 #252~386'],
-                ['found', '已点亮'],
-                ['missing', '未收集'],
+                ['found', '◆ 已点亮'],
+                ['missing', '● 未收集'],
               ] as const
             ).map(([k, lbl]) => (
               <button
                 key={k}
-                onClick={() => setDexFilter(k)}
-                className={`cursor-pointer rounded-lg px-2.5 py-1 text-xs font-bold ${
-                  dexFilter === k ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-300'
+                type="button"
+                onClick={() => {
+                  packSfx.playUiTick();
+                  setDexFilter(k);
+                }}
+                className={`min-h-[40px] cursor-pointer rounded-xl px-3.5 py-1.5 text-xs font-bold transition ${
+                  dexFilter === k
+                    ? 'bg-emerald-500 text-slate-950'
+                    : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
                 }`}
               >
                 {lbl}
@@ -163,16 +183,20 @@ export const DexTab: React.FC<Props> = ({ state, onClaimAchievement, onInspect3D
           </div>
         </div>
 
-        <div className="grid grid-cols-3 gap-2 sm:grid-cols-5 md:grid-cols-7 lg:grid-cols-9">
+        <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-5 md:grid-cols-7 lg:grid-cols-9">
           {dexList.map((item) => (
-            <div
+            <button
               key={item.dexId}
-              onClick={() => setSelectedDexId(item.dexId)}
+              type="button"
+              onClick={() => {
+                packSfx.playUiTick();
+                setSelectedDexId(item.dexId);
+              }}
               title="点击查看多形态工艺收集档案"
-              className={`dex-card-item flex cursor-pointer flex-col items-center rounded-xl border p-1.5 text-center transition hover:border-amber-400/70 hover:scale-[1.03] ${
+              className={`dex-card-item flex cursor-pointer flex-col items-center rounded-xl border p-1.5 text-center transition hover:border-amber-400/80 hover:scale-[1.02] ${
                 item.found
-                  ? 'border-emerald-500/40 bg-slate-900'
-                  : 'border-slate-800/80 bg-slate-950/60 opacity-65'
+                  ? 'border-emerald-500/45 bg-slate-900'
+                  : 'border-slate-800/80 bg-slate-950/60 opacity-70 hover:opacity-95'
               }`}
             >
               <div className="aspect-[2/3] w-full overflow-hidden rounded-md bg-slate-950">
@@ -184,18 +208,18 @@ export const DexTab: React.FC<Props> = ({ state, onClaimAchievement, onInspect3D
                     className={`h-full w-full object-cover ${item.found ? '' : 'grayscale brightness-40 contrast-125'}`}
                   />
                 ) : (
-                  <div className="flex h-full items-center justify-center p-1 text-[9px] text-slate-500">
+                  <div className="flex h-full items-center justify-center p-1 text-[11px] text-slate-400">
                     暂缺搁置
                   </div>
                 )}
               </div>
-              <div className="mt-1 w-full truncate text-[10px] font-bold text-slate-200">
+              <div className="mt-1.5 w-full truncate text-xs font-bold text-slate-100">
                 #{String(item.dexId).padStart(3, '0')} {item.zh}
               </div>
-              <div className="text-[9px] text-slate-500">
-                {item.setId} · {item.variantUnlocked}/{item.variantTotal} 形态
+              <div className="text-[11px] text-slate-400">
+                {item.setId} · {item.variantUnlocked}/{item.variantTotal}
               </div>
-            </div>
+            </button>
           ))}
         </div>
       </section>
@@ -203,11 +227,17 @@ export const DexTab: React.FC<Props> = ({ state, onClaimAchievement, onInspect3D
       {/* Multi-Variant Pokédex Detail Modal */}
       {selectedDexId !== null && (
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="宝可梦多形态图鉴档案"
           className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/85 p-4 backdrop-blur-sm"
-          onClick={() => setSelectedDexId(null)}
+          onClick={() => {
+            packSfx.playUiBack();
+            setSelectedDexId(null);
+          }}
         >
           <div
-            className="flex max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl"
+            className="flex max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border-2 border-slate-700 bg-slate-900 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
@@ -219,14 +249,19 @@ export const DexTab: React.FC<Props> = ({ state, onClaimAchievement, onInspect3D
                   </span>
                 </h3>
                 <p className="text-xs text-slate-400">
-                  共收录 {selectedVariants.length} 种卡面版本（点击任意卡面可进入 360° 全息鉴赏）
+                  共收录 {selectedVariants.length} 种卡面版本（点击任意卡面可进入 360° 全息鉴赏 · 按 Esc 返回）
                 </p>
               </div>
               <button
-                onClick={() => setSelectedDexId(null)}
-                className="cursor-pointer rounded-lg border border-slate-700 p-1.5 text-slate-300 hover:bg-slate-800"
+                type="button"
+                aria-label="关闭图鉴详情"
+                onClick={() => {
+                  packSfx.playUiBack();
+                  setSelectedDexId(null);
+                }}
+                className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-xl border border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700 transition"
               >
-                <X className="h-4 w-4" />
+                <X className="h-5 w-5" />
               </button>
             </div>
 

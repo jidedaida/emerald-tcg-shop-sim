@@ -1,253 +1,871 @@
 @import "tailwindcss";
 
+:root {
+  --safe-zone-x: 0vw;
+  --safe-zone-y: 0vh;
+  --focus-ring: #34d399;
+  --focus-ring-outer: rgba(56, 189, 248, 0.55);
+  --tone-positive: #34d399;
+  --tone-negative: #fb7185;
+  --tone-warning: #fbbf24;
+  --tone-info: #38bdf8;
+}
+
+/* Colorblind-safe palette overrides (Deuteranopia / Protanopia: Blue-Cyan vs Orange-Amber) */
+:root[data-colorblind="deuteranopia"] {
+  --focus-ring: #38bdf8;
+  --focus-ring-outer: rgba(251, 191, 36, 0.65);
+  --tone-positive: #38bdf8;
+  --tone-negative: #fb923c;
+  --tone-warning: #fde047;
+  --tone-info: #c084fc;
+}
+
+/* Colorblind-safe palette overrides (Tritanopia: Teal-Cyan vs Rose-Coral) */
+:root[data-colorblind="tritanopia"] {
+  --focus-ring: #2dd4bf;
+  --focus-ring-outer: rgba(244, 114, 182, 0.65);
+  --tone-positive: #2dd4bf;
+  --tone-negative: #f43f5e;
+  --tone-warning: #fb7185;
+  --tone-info: #a7f3d0;
+}
+
 @layer base {
   body {
     font-family: 'Inter', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif;
   }
+
+  /* High-contrast focus indicator for keyboard accessibility */
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  [tabindex]:focus-visible {
+    outline: 3px solid var(--focus-ring);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 6px var(--focus-ring-outer);
+    border-radius: 0.75rem;
+    transition: box-shadow 140ms ease-out, outline-color 140ms ease-out;
+  }
+}
+
+/* Safe area container padding (mobile notch / curved screens + optional user margin) */
+.hud-safe-x {
+  padding-left: max(1rem, env(safe-area-inset-left), var(--safe-zone-x));
+  padding-right: max(1rem, env(safe-area-inset-right), var(--safe-zone-x));
+}
+
+.hud-safe-top {
+  padding-top: max(0px, env(safe-area-inset-top), var(--safe-zone-y));
+}
+
+.hud-safe-bottom {
+  bottom: max(0.75rem, env(safe-area-inset-bottom), var(--safe-zone-y));
+}
+
+/* High-readability HUD text outline + crisp drop shadow on dynamic backgrounds */
+.hud-text-shadow {
+  text-shadow:
+    -1px -1px 0 rgba(2, 6, 23, 0.92),
+     1px -1px 0 rgba(2, 6, 23, 0.92),
+    -1px  1px 0 rgba(2, 6, 23, 0.92),
+     1px  1px 0 rgba(2, 6, 23, 0.92),
+     0 2px 4px rgba(0, 0, 0, 0.65);
+}
+
+/* Console / Keyboard glyph pill */
+.game-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.45rem;
+  height: 1.45rem;
+  padding: 0 0.35rem;
+  border-radius: 0.45rem;
+  border: 1px solid rgba(148, 163, 184, 0.55);
+  background: linear-gradient(180deg, rgba(30, 41, 59, 0.95) 0%, rgba(15, 23, 42, 0.98) 100%);
+  box-shadow: 0 2px 0 rgba(2, 6, 23, 0.9), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.7rem;
+  font-weight: 800;
+  line-height: 1;
+  color: #f8fafc;
+}
+
+/* Floating HUD feedback number (Cash / Rep delta) */
+@keyframes deltaFloatUp {
+  0% {
+    opacity: 0;
+    transform: translateY(6px) scale(0.92);
+  }
+  18% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.04);
+  }
+  80% {
+    opacity: 1;
+    transform: translateY(-16px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-24px) scale(0.96);
+  }
+}
+
+.animate-delta-float {
+  animation: deltaFloatUp 1.05s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Notification crisp entrance (<= 200ms per game-ui-design guideline) */
+@keyframes toastPopIn {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-toast-in {
+  animation: toastPopIn 180ms ease-out forwards;
 }
 
 /* =========================================================
-   Holographic Card Foil System (Rarity-Tiered Craftsmanship)
-   Uses pointer-tracked CSS variables: --mx, --my, --o (0..1)
+   PTCG Scheme B Optical System (Card Front & Clean Card Back)
+   Powered by simeydotme/pokemon-cards-css optical recipes & textures
+   Uses Spring-driven CSS variables: --pointer-x/y, --pointer-from-*,
+   --background-x/y, --rotate-x/y, --card-opacity, --card-glow
    ========================================================= */
-.card-holo-wrap {
-  perspective: 950px;
+
+.ptcg-card {
+  --card-aspect: 0.718;
+  --card-radius: 4.55% / 3.5%;
+  --card-glow: hsl(175, 100%, 82%);
+
+  --grain: url("./assets/foil/grain.webp");
+  --glitter: url("./assets/foil/glitter.png");
+  --glittersize: 25%;
+
+  --sunpillar-1: hsl(2, 100%, 73%);
+  --sunpillar-2: hsl(53, 100%, 69%);
+  --sunpillar-3: hsl(93, 100%, 69%);
+  --sunpillar-4: hsl(176, 100%, 76%);
+  --sunpillar-5: hsl(228, 100%, 74%);
+  --sunpillar-6: hsl(283, 100%, 73%);
+  --sunpillar-clr-1: var(--sunpillar-1);
+  --sunpillar-clr-2: var(--sunpillar-2);
+  --sunpillar-clr-3: var(--sunpillar-3);
+  --sunpillar-clr-4: var(--sunpillar-4);
+  --sunpillar-clr-5: var(--sunpillar-5);
+  --sunpillar-clr-6: var(--sunpillar-6);
+
+  --red: #f80e35;
+  --yellow: #eedf10;
+  --green: #21e985;
+  --blue: #0dbde9;
+  --violet: #c929f1;
+
+  /* Official PTCG artwork & border clip windows */
+  --clip: inset(9.85% 8% 52.85% 8%);
+  --clip-invert: polygon(0% 0%, 100% 0%, 100% 100%, 0% 100%, 0 47.15%, 91.5% 47.15%, 91.5% 9.85%, 8% 9.85%, 8% 47.15%, 0 50%);
+  --clip-borders: inset(2.8% 4% round 2.55% / 1.5%);
+
+  --pointer-x: 50%;
+  --pointer-y: 50%;
+  --pointer-from-center: 0;
+  --pointer-from-top: 0.5;
+  --pointer-from-left: 0.5;
+  --background-x: 50%;
+  --background-y: 50%;
+  --rotate-x: 0deg;
+  --rotate-y: 0deg;
+  --card-opacity: 0.28;
+  --cosmosbg: 180px 240px;
+
+  position: relative;
+  width: 100%;
+  aspect-ratio: var(--card-aspect);
+  perspective: 680px;
+  user-select: none;
 }
 
-.card-holo-inner {
+.ptcg-card__rotator {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: var(--card-radius);
   transform-style: preserve-3d;
-  transition: transform 0.14s ease-out, box-shadow 0.2s ease;
-  --mx: 50%;
-  --my: 50%;
-  --o: 0;
+  transform: rotateY(var(--rotate-x)) rotateX(var(--rotate-y));
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  overflow: hidden;
+  background: #020617;
+  box-shadow:
+    0 0 2px 0 rgba(255, 255, 255, calc(0.14 + var(--card-opacity) * 0.38)),
+    0 0 14px calc(-2px + var(--card-opacity) * 6px) var(--card-glow),
+    0 12px 24px -8px rgba(0, 0, 0, 0.85);
+  will-change: transform, box-shadow;
 }
 
-/* Specular spotlight glare following cursor */
-.holo-glare {
-  background: radial-gradient(
-    farthest-corner circle at var(--mx) var(--my),
-    rgba(255, 255, 255, 0.52) 0%,
-    rgba(255, 255, 255, 0.16) 28%,
-    rgba(0, 0, 0, 0.22) 95%
-  );
-  mix-blend-mode: overlay;
-  opacity: calc(0.28 + var(--o) * 0.72);
-  transition: opacity 0.2s ease;
+.ptcg-card[data-rarity="C"] .ptcg-card__rotator,
+.ptcg-card[data-rarity="U"] .ptcg-card__rotator {
+  box-shadow:
+    0 0 0 1px rgba(148, 163, 184, 0.22),
+    0 10px 20px -8px rgba(0, 0, 0, 0.78);
 }
 
-/* Subtle matte paper sheen for C / U normal cards (no fake rainbow) */
-.holo-matte-paper {
-  background: radial-gradient(
-    circle at var(--mx) var(--my),
-    rgba(255, 255, 255, 0.14) 0%,
-    transparent 55%
-  );
-  mix-blend-mode: soft-light;
-  opacity: calc(var(--o) * 0.65);
+.ptcg-card__front {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: var(--card-radius);
+  overflow: hidden;
+  display: grid;
 }
 
-/* R (Rare): Classic PTCG Vertical Holo Prism Bars */
-.holo-tier-r {
-  background-image: repeating-linear-gradient(
-    90deg,
-    rgba(125, 211, 252, 0.26) 0px,
-    rgba(167, 139, 250, 0.28) 7px,
-    rgba(253, 224, 71, 0.24) 14px,
-    rgba(52, 211, 153, 0.26) 21px
-  );
-  background-size: 200% 200%;
-  background-position: var(--mx) var(--my);
+.ptcg-card__front > * {
+  grid-area: 1 / 1;
+  width: 100%;
+  height: 100%;
+  border-radius: var(--card-radius);
+}
+
+.ptcg-holo-bg {
+  transform: translate(
+      calc((var(--pointer-from-left) - 0.5) * -8px),
+      calc((var(--pointer-from-top) - 0.5) * -8px)
+    )
+    scale(1.06);
+}
+
+.ptcg-holo-subject {
+  transform: translate(
+      calc((var(--pointer-from-left) - 0.5) * 14px),
+      calc((var(--pointer-from-top) - 0.5) * 14px)
+    )
+    scale(1.05);
+}
+
+.ptcg-card__shine,
+.ptcg-card__glare,
+.ptcg-card__finish {
+  pointer-events: none;
+  position: relative;
+  display: grid;
+  overflow: hidden;
+  border-radius: var(--card-radius);
+}
+
+.ptcg-card__shine {
+  z-index: 3;
   mix-blend-mode: color-dodge;
+  opacity: var(--card-opacity);
+}
+.ptcg-card__shine::before,
+.ptcg-card__shine::after {
+  grid-area: 1 / 1;
+  border-radius: var(--card-radius);
+}
+.ptcg-card__shine::before {
+  --sunpillar-clr-1: var(--sunpillar-5);
+  --sunpillar-clr-2: var(--sunpillar-6);
+  --sunpillar-clr-3: var(--sunpillar-1);
+  --sunpillar-clr-4: var(--sunpillar-2);
+  --sunpillar-clr-5: var(--sunpillar-3);
+  --sunpillar-clr-6: var(--sunpillar-4);
+}
+.ptcg-card__shine::after {
+  --sunpillar-clr-1: var(--sunpillar-6);
+  --sunpillar-clr-2: var(--sunpillar-1);
+  --sunpillar-clr-3: var(--sunpillar-2);
+  --sunpillar-clr-4: var(--sunpillar-3);
+  --sunpillar-clr-5: var(--sunpillar-4);
+  --sunpillar-clr-6: var(--sunpillar-5);
 }
 
-/* RR (Double Rare / ex): SV Starburst & Crisscross Crystal Foil */
-.holo-tier-rr {
+.ptcg-card__glare {
+  z-index: 5;
+  background-image: radial-gradient(
+    farthest-corner circle at var(--pointer-x) var(--pointer-y),
+    hsla(0, 0%, 100%, 0.72) 8%,
+    hsla(0, 0%, 100%, 0.45) 22%,
+    hsla(0, 0%, 0%, 0.42) 92%
+  );
+  opacity: calc(var(--card-opacity) * 0.72);
+  mix-blend-mode: overlay;
+}
+.ptcg-card__glare::after {
+  grid-area: 1 / 1;
+  border-radius: var(--card-radius);
+}
+
+/* 1. C / U: Authentic Matte Paper Grain */
+.ptcg-card[data-rarity="C"] .ptcg-card__shine,
+.ptcg-card[data-rarity="U"] .ptcg-card__shine {
+  background-image:
+    var(--grain),
+    radial-gradient(circle at var(--pointer-x) var(--pointer-y), rgba(255, 255, 255, 0.24) 0%, transparent 56%);
+  background-size: 320px 320px, cover;
+  mix-blend-mode: soft-light;
+  opacity: calc(var(--card-opacity) * 0.65);
+}
+.ptcg-card[data-rarity="U"] .ptcg-card__shine {
+  opacity: calc(var(--card-opacity) * 0.85);
+}
+.ptcg-card[data-rarity="C"] .ptcg-card__glare,
+.ptcg-card[data-rarity="U"] .ptcg-card__glare {
+  opacity: calc(var(--card-opacity) * 0.34);
+  mix-blend-mode: soft-light;
+}
+
+/* 2. R (Rare Holo): Clipped Artwork Scanlines + Dual Counter-Flowing Prism Bars */
+.ptcg-card[data-rarity="R"] .ptcg-card__shine {
+  --scanlines-space: 1px;
+  --scanlines-light: #666;
+  --scanlines-dark: #000;
+  --bars: 3%;
+  --bar-color: hsla(0, 0%, 75%, 1);
+  --bar-bg: hsla(0, 0%, 0%, 1);
+  clip-path: var(--clip);
   background-image:
     repeating-linear-gradient(
+      110deg,
+      var(--violet), var(--blue), var(--green), var(--yellow), var(--red),
+      var(--violet), var(--blue), var(--green), var(--yellow), var(--red)
+    ),
+    repeating-linear-gradient(
+      90deg,
+      var(--scanlines-dark) 0px, var(--scanlines-dark) 2px,
+      var(--scanlines-light) 2px, var(--scanlines-light) 4px
+    );
+  background-position:
+    calc(((50% - var(--background-x)) * 2.6) + 50%) calc(((50% - var(--background-y)) * 3.5) + 50%),
+    center center;
+  background-size: 400% 400%, cover;
+  background-blend-mode: overlay;
+  filter: brightness(1.08) contrast(1.15) saturate(1.25);
+  mix-blend-mode: color-dodge;
+  opacity: calc(0.35 + var(--card-opacity) * 0.65);
+}
+.ptcg-card[data-rarity="R"] .ptcg-card__shine::before {
+  content: "";
+  background-image:
+    repeating-linear-gradient(
+      90deg,
+      var(--bar-bg) calc(var(--bars) * 2),
+      var(--bar-color) calc(var(--bars) * 3),
+      var(--bar-bg) calc(var(--bars) * 3.5),
+      var(--bar-color) calc(var(--bars) * 4),
+      var(--bar-bg) calc(var(--bars) * 5),
+      var(--bar-bg) calc(var(--bars) * 14)
+    ),
+    repeating-linear-gradient(
+      90deg,
+      var(--bar-bg) calc(var(--bars) * 2),
+      var(--bar-color) calc(var(--bars) * 3),
+      var(--bar-bg) calc(var(--bars) * 3.5),
+      var(--bar-color) calc(var(--bars) * 4),
+      var(--bar-bg) calc(var(--bars) * 5),
+      var(--bar-bg) calc(var(--bars) * 10)
+    );
+  background-position:
+    calc((((50% - var(--background-x)) * 1.65) + 50%) + (var(--background-y) * 0.5)) var(--background-x),
+    calc((((50% - var(--background-x)) * -0.9) + 50%) - (var(--background-y) * 0.75)) var(--background-y);
+  background-size: 200% 200%, 200% 200%;
+  background-blend-mode: screen;
+  filter: brightness(1.15) contrast(1.1);
+  mix-blend-mode: hard-light;
+}
+.ptcg-card[data-rarity="R"] .ptcg-card__shine::after {
+  content: "";
+  background-image: radial-gradient(
+    farthest-corner circle at var(--pointer-x) var(--pointer-y),
+    hsla(0, 0%, 92%, 0.85) 0%,
+    hsla(0, 0%, 78%, 0.12) 28%,
+    hsl(0, 0%, 0%) 90%
+  );
+  mix-blend-mode: luminosity;
+  filter: brightness(0.65) contrast(3.6);
+}
+.ptcg-card[data-rarity="R"] .ptcg-card__glare::after {
+  content: "";
+  clip-path: var(--clip);
+  background-image: radial-gradient(
+    farthest-corner circle at var(--pointer-x) var(--pointer-y),
+    hsl(180, 100%, 95%) 5%,
+    hsla(0, 0%, 39%, 0.25) 55%,
+    hsla(0, 0%, 0%, 0.36) 110%
+  );
+  mix-blend-mode: overlay;
+  filter: brightness(0.65) contrast(2.6);
+}
+
+/* 3. RR (Double Rare / ex): v-regular grain + dual 133deg metallic beams */
+.ptcg-card[data-rarity="RR"] .ptcg-card__shine,
+.ptcg-card[data-rarity="RR"] .ptcg-card__shine::after {
+  --space: 5%;
+  --angle: 133deg;
+  --imgsize: 460px;
+  background-image:
+    var(--grain),
+    repeating-linear-gradient(
+      0deg,
+      var(--sunpillar-clr-1) calc(var(--space) * 1),
+      var(--sunpillar-clr-2) calc(var(--space) * 2),
+      var(--sunpillar-clr-3) calc(var(--space) * 3),
+      var(--sunpillar-clr-4) calc(var(--space) * 4),
+      var(--sunpillar-clr-5) calc(var(--space) * 5),
+      var(--sunpillar-clr-6) calc(var(--space) * 6),
+      var(--sunpillar-clr-1) calc(var(--space) * 7)
+    ),
+    repeating-linear-gradient(
+      var(--angle),
+      #0e152e 0%,
+      hsl(180, 10%, 60%) 3.8%,
+      hsl(180, 29%, 66%) 4.5%,
+      hsl(180, 10%, 60%) 5.2%,
+      #0e152e 10%,
+      #0e152e 12%
+    ),
+    radial-gradient(
+      farthest-corner circle at var(--pointer-x) var(--pointer-y),
+      hsla(0, 0%, 0%, 0.1) 12%,
+      hsla(0, 0%, 0%, 0.15) 20%,
+      hsla(0, 0%, 0%, 0.25) 120%
+    );
+  background-blend-mode: screen, hue, hard-light;
+  background-size: var(--imgsize) 100%, 200% 700%, 300% 100%, 200% 100%;
+  background-position: center, 0% var(--background-y), var(--background-x) var(--background-y), var(--background-x) var(--background-y);
+  filter: brightness(0.75) contrast(2.3) saturate(0.75);
+  opacity: calc(0.32 + var(--card-opacity) * 0.68);
+}
+.ptcg-card[data-rarity="RR"] .ptcg-card__shine::after {
+  content: "";
+  background-position: center, 0% var(--background-y), calc(var(--background-x) * -1) calc(var(--background-y) * -1), var(--background-x) var(--background-y);
+  background-size: var(--imgsize) 100%, 200% 400%, 195% 100%, 200% 100%;
+  filter: brightness(1) contrast(2.2) saturate(1.55);
+  mix-blend-mode: soft-light;
+}
+.ptcg-card[data-rarity="RR"] .ptcg-card__glare {
+  opacity: calc(var(--card-opacity) * 0.52);
+  mix-blend-mode: hard-light;
+  filter: brightness(0.92) contrast(1.6);
+}
+
+/* 4. ACE (ACE SPEC): Radiant ±45deg Diamond Mesh + Magenta Laser + Glitter */
+.ptcg-card[data-rarity="ACE"] .ptcg-card__shine {
+  --barwidth: 1.25%;
+  clip-path: var(--clip-borders);
+  background-image:
+    radial-gradient(
+      farthest-corner ellipse at calc(var(--pointer-x) * 0.5 + 25%) calc(var(--pointer-y) * 0.5 + 25%),
+      hsl(330, 100%, 92%) 18%,
+      hsl(328, 92%, 56%) 125%
+    ),
+    repeating-linear-gradient(
       45deg,
-      rgba(99, 102, 241, 0.22) 0px,
-      rgba(56, 189, 248, 0.28) 12px,
-      rgba(255, 255, 255, 0.22) 18px,
-      transparent 28px
+      hsl(330, 30%, 12%) 0%, hsl(330, 30%, 12%) var(--barwidth),
+      hsl(330, 45%, 26%) calc(var(--barwidth) + 0.01%), hsl(330, 45%, 26%) calc(var(--barwidth) * 2),
+      hsl(330, 65%, 45%) calc(var(--barwidth) * 2 + 0.01%), hsl(330, 65%, 45%) calc(var(--barwidth) * 4),
+      hsl(330, 85%, 62%) calc(var(--barwidth) * 4 + 0.01%), hsl(330, 85%, 62%) calc(var(--barwidth) * 5),
+      hsl(330, 45%, 26%) calc(var(--barwidth) * 5 + 0.01%), hsl(330, 45%, 26%) calc(var(--barwidth) * 8),
+      hsl(330, 20%, 6%) calc(var(--barwidth) * 8 + 0.01%), hsl(330, 20%, 6%) calc(var(--barwidth) * 10)
     ),
     repeating-linear-gradient(
       -45deg,
-      rgba(192, 132, 252, 0.24) 0px,
-      rgba(52, 211, 153, 0.24) 14px,
-      transparent 26px
+      hsl(330, 30%, 12%) 0%, hsl(330, 30%, 12%) var(--barwidth),
+      hsl(330, 45%, 26%) calc(var(--barwidth) + 0.01%), hsl(330, 45%, 26%) calc(var(--barwidth) * 2),
+      hsl(330, 65%, 45%) calc(var(--barwidth) * 2 + 0.01%), hsl(330, 65%, 45%) calc(var(--barwidth) * 4),
+      hsl(330, 85%, 62%) calc(var(--barwidth) * 4 + 0.01%), hsl(330, 85%, 62%) calc(var(--barwidth) * 5),
+      hsl(330, 45%, 26%) calc(var(--barwidth) * 5 + 0.01%), hsl(330, 45%, 26%) calc(var(--barwidth) * 8),
+      hsl(330, 20%, 6%) calc(var(--barwidth) * 8 + 0.01%), hsl(330, 20%, 6%) calc(var(--barwidth) * 10)
     );
-  background-size: 220% 220%, 220% 220%;
-  background-position: var(--mx) var(--my), calc(100% - var(--mx)) var(--my);
+  background-size: cover, 210% 210%, 210% 210%;
+  background-position:
+    center,
+    calc(((var(--background-x) - 50%) * 1.5) + 50%) calc(((var(--background-y) - 50%) * 1.5) + 50%),
+    calc(((var(--background-x) - 50%) * -1.5) + 50%) calc(((var(--background-y) - 50%) * 1.5) + 50%);
+  background-blend-mode: exclusion, darken, color-dodge;
+  filter: brightness(0.62) contrast(2.1) saturate(1.9);
+  opacity: calc(0.45 + var(--card-opacity) * 0.55);
+}
+.ptcg-card[data-rarity="ACE"] .ptcg-card__shine::before {
+  content: "";
+  background-image:
+    var(--glitter),
+    radial-gradient(
+      farthest-corner ellipse at var(--pointer-x) var(--pointer-y),
+      hsla(330, 100%, 82%, 0.9) 10%,
+      hsla(320, 80%, 35%, 0.65) 36%,
+      hsla(0, 0%, 10%, 0.4) 75%
+    );
+  background-size: 18% 18%, 300% 300%;
+  background-blend-mode: color-dodge;
+  mix-blend-mode: overlay;
+  filter: brightness(0.82) contrast(2) saturate(1.2);
+}
+.ptcg-card[data-rarity="ACE"] .ptcg-card__shine::after {
+  content: "";
+  background-image:
+    url("./assets/foil/trainerbg.png"),
+    repeating-linear-gradient(
+      55deg,
+      hsl(328, 100%, 72%) 0%, hsl(345, 100%, 85%) 18%,
+      hsl(295, 92%, 74%) 36%, hsl(328, 100%, 68%) 54%
+    );
+  background-size: 28% auto, 360% 100%;
+  background-position: center, calc(((var(--background-x) - 50%) * -2.2) + 50%) center;
+  background-blend-mode: difference;
   mix-blend-mode: color-dodge;
+  filter: brightness(0.65) contrast(2.4) saturate(1.8);
 }
 
-/* ACE SPEC: Vibrant Magenta / Hot-Pink Laser Crosshatch */
-.holo-tier-ace {
+/* 5. S (Shiny): Clipped Illusion Foil Relief + Icy Silver Spark */
+.ptcg-card[data-rarity="S"] .ptcg-card__shine,
+.ptcg-card[data-rarity="S"] .ptcg-card__shine::after {
+  --space: 5%;
+  --angle: 133deg;
+  clip-path: var(--clip);
   background-image:
+    url("./assets/foil/illusion.png"),
     repeating-linear-gradient(
-      125deg,
-      rgba(255, 46, 147, 0.45) 0%,
-      rgba(255, 160, 210, 0.48) 12%,
-      rgba(236, 72, 153, 0.35) 24%,
-      transparent 36%
+      0deg,
+      hsl(195, 95%, 80%) calc(var(--space) * 1),
+      hsl(220, 85%, 78%) calc(var(--space) * 2),
+      hsl(285, 80%, 82%) calc(var(--space) * 3),
+      hsl(175, 90%, 78%) calc(var(--space) * 4),
+      hsl(195, 95%, 80%) calc(var(--space) * 5)
     ),
     repeating-linear-gradient(
-      -35deg,
-      rgba(255, 255, 255, 0.16) 0px,
-      rgba(255, 255, 255, 0.16) 1px,
-      transparent 1px,
-      transparent 5px
+      var(--angle),
+      #0e152e 0%, hsl(190, 24%, 72%) 3.8%, hsl(190, 65%, 86%) 4.5%, hsl(190, 24%, 72%) 5.2%, #0e152e 10%, #0e152e 12%
+    ),
+    radial-gradient(
+      farthest-corner circle at var(--pointer-x) var(--pointer-y),
+      hsla(0, 0%, 0%, 0.1) 12%, hsla(0, 0%, 0%, 0.18) 25%, hsla(0, 0%, 0%, 0.3) 120%
     );
-  background-size: 220% 220%, 100% 100%;
-  background-position: var(--mx) var(--my), center;
-  mix-blend-mode: color-dodge;
+  background-size: 34% auto, 200% 700%, 300% 100%, 200% 100%;
+  background-position: center, 0% var(--background-y), calc(var(--background-x) + var(--background-y) * 0.2) var(--background-y), var(--background-x) var(--background-y);
+  background-blend-mode: exclusion, hue, hard-light;
+  filter: brightness(calc(var(--pointer-from-center) * 0.35 + 0.45)) contrast(2.1) saturate(1.45);
+  opacity: calc(0.45 + var(--card-opacity) * 0.55);
+}
+.ptcg-card[data-rarity="S"] .ptcg-card__shine::after {
+  content: "";
+  background-position: center, 0% var(--background-y), calc((var(--background-x) + var(--background-y) * 0.2) * -1) calc(var(--background-y) * -1), var(--background-x) var(--background-y);
+  filter: brightness(calc(var(--pointer-from-center) * 0.4 + 0.6)) contrast(1.5) saturate(1.25);
+  mix-blend-mode: difference;
 }
 
-/* AR (Art Rare): Soft Flat Luminous Rainbow Sheen (no heavy fingerprint texture) */
-.holo-tier-ar {
-  background-image: linear-gradient(
-    115deg,
-    rgba(45, 212, 191, 0.34) 0%,
-    rgba(253, 224, 71, 0.34) 26%,
-    rgba(244, 114, 182, 0.34) 52%,
-    rgba(56, 189, 248, 0.34) 76%,
-    rgba(45, 212, 191, 0.34) 100%
+/* 6. AR (Art Rare): Soft Full-Art Diagonal Rainbow + Clipped Border */
+.ptcg-card[data-rarity="AR"] .ptcg-card__shine {
+  --space: 5%;
+  --angle: -22deg;
+  clip-path: var(--clip-borders);
+  background-image: repeating-linear-gradient(
+    var(--angle),
+    hsla(283, 49%, 60%, 0.72) calc(var(--space) * 1),
+    hsla(2, 74%, 59%, 0.72) calc(var(--space) * 2),
+    hsla(53, 67%, 53%, 0.72) calc(var(--space) * 3),
+    hsla(93, 56%, 52%, 0.72) calc(var(--space) * 4),
+    hsla(176, 38%, 50%, 0.72) calc(var(--space) * 5),
+    hsla(228, 100%, 77%, 0.72) calc(var(--space) * 6),
+    hsla(283, 49%, 61%, 0.72) calc(var(--space) * 7)
   );
-  background-size: 240% 240%;
-  background-position: var(--mx) var(--my);
-  mix-blend-mode: color-dodge;
+  background-size: 300% 400%;
+  background-position: var(--background-x) var(--background-y);
+  filter: brightness(calc(var(--pointer-from-center) * 0.3 + 0.48)) contrast(2.1) saturate(1.05);
+  opacity: calc(0.32 + var(--card-opacity) * 0.65);
+}
+.ptcg-card[data-rarity="AR"] .ptcg-card__shine::after {
+  content: "";
+  background-image: radial-gradient(
+    farthest-corner ellipse at calc(var(--pointer-x) * 0.5 + 25%) calc(var(--pointer-y) * 0.5 + 25%),
+    hsl(0, 0%, 100%) 5%,
+    hsla(300, 100%, 11%, 0.6) 40%,
+    hsl(0, 0%, 22%) 120%
+  );
+  background-size: 400% 500%;
+  filter: brightness(calc(var(--pointer-from-center) * 0.2 + 0.42)) contrast(0.9) saturate(1.1);
+  mix-blend-mode: hard-light;
+}
+.ptcg-card[data-rarity="AR"] .ptcg-card__glare {
+  mix-blend-mode: soft-light;
+  opacity: calc(var(--card-opacity) * 0.85);
 }
 
-/* S / SSR (Shiny): Icy Silver-Cyan Starry Crystal Foil */
-.holo-tier-shiny {
+/* 7. SR (Super Rare Full Art): Authentic Illusion Fingerprint Relief + Dual Phase Exclusion */
+.ptcg-card[data-rarity="SR"] .ptcg-card__shine,
+.ptcg-card[data-rarity="SR"] .ptcg-card__shine::after {
+  --space: 5%;
+  --angle: 133deg;
   background-image:
-    radial-gradient(circle at var(--mx) var(--my), rgba(224, 242, 254, 0.65) 0%, transparent 46%),
+    url("./assets/foil/illusion.png"),
     repeating-linear-gradient(
-      130deg,
-      rgba(186, 230, 253, 0.38) 0%,
-      rgba(240, 171, 252, 0.36) 20%,
-      rgba(255, 255, 255, 0.44) 36%,
-      rgba(103, 232, 249, 0.34) 54%
-    ),
-    repeating-radial-gradient(
-      circle at 50% 50%,
-      rgba(255, 255, 255, 0.1) 0px,
-      rgba(255, 255, 255, 0.1) 1px,
-      transparent 1px,
-      transparent 4px
-    );
-  background-size: 100% 100%, 240% 240%, 100% 100%;
-  background-position: center, var(--mx) var(--my), center;
-  mix-blend-mode: color-dodge;
-}
-
-/* SR (Super Rare): Authentic PTCG Concentric Fingerprint Relief Engraving + Foil */
-.holo-tier-sr {
-  background-image:
-    repeating-radial-gradient(
-      circle at 50% 42%,
-      rgba(255, 255, 255, 0.22) 0px,
-      rgba(255, 255, 255, 0.22) 1px,
-      transparent 1.5px,
-      transparent 4.2px
-    ),
-    linear-gradient(
-      118deg,
-      rgba(168, 85, 247, 0.42) 0%,
-      rgba(56, 189, 248, 0.4) 30%,
-      rgba(253, 224, 71, 0.38) 58%,
-      rgba(244, 114, 182, 0.42) 86%
-    );
-  background-size: 100% 100%, 260% 260%;
-  background-position: center, var(--mx) var(--my);
-  mix-blend-mode: color-dodge;
-}
-
-/* SAR (Special Art Rare): Multi-Layer Rainbow Prism + Fine Fingerprint Relief + Glitter */
-.holo-tier-sar {
-  background-image:
-    repeating-radial-gradient(
-      circle at 50% 45%,
-      rgba(255, 255, 255, 0.24) 0px,
-      rgba(255, 255, 255, 0.24) 1px,
-      transparent 1.5px,
-      transparent 4.5px
+      0deg,
+      var(--sunpillar-clr-1) calc(var(--space) * 1),
+      var(--sunpillar-clr-2) calc(var(--space) * 2),
+      var(--sunpillar-clr-3) calc(var(--space) * 3),
+      var(--sunpillar-clr-4) calc(var(--space) * 4),
+      var(--sunpillar-clr-5) calc(var(--space) * 5),
+      var(--sunpillar-clr-6) calc(var(--space) * 6),
+      var(--sunpillar-clr-1) calc(var(--space) * 7)
     ),
     repeating-linear-gradient(
-      115deg,
-      rgba(255, 76, 152, 0.46) 0%,
-      rgba(255, 214, 70, 0.46) 14%,
-      rgba(68, 232, 168, 0.46) 28%,
-      rgba(64, 196, 255, 0.46) 42%,
-      rgba(176, 112, 255, 0.46) 56%,
-      rgba(255, 76, 152, 0.46) 70%
-    );
-  background-size: 100% 100%, 260% 260%;
-  background-position: center, var(--mx) var(--my);
-  mix-blend-mode: color-dodge;
-  filter: brightness(1.06) contrast(1.18) saturate(1.3);
-}
-
-/* UR (Ultra Rare / Hyper Rare): Brushed Obsidian & Molten Gold Engraved Relief */
-.holo-tier-ur {
-  background-image:
-    repeating-radial-gradient(
-      circle at 50% 45%,
-      rgba(255, 238, 168, 0.28) 0px,
-      rgba(255, 238, 168, 0.28) 1px,
-      transparent 1.5px,
-      transparent 4px
+      var(--angle),
+      #0e152e 0%, hsl(180, 10%, 60%) 3.8%, hsl(180, 29%, 66%) 4.5%, hsl(180, 10%, 60%) 5.2%, #0e152e 10%, #0e152e 12%
     ),
-    linear-gradient(
-      125deg,
-      transparent 10%,
-      rgba(255, 215, 92, 0.62) 34%,
-      rgba(255, 252, 224, 0.78) 48%,
-      rgba(218, 152, 34, 0.56) 62%,
-      transparent 88%
+    radial-gradient(
+      farthest-corner circle at var(--pointer-x) var(--pointer-y),
+      hsla(0, 0%, 0%, 0.1) 12%, hsla(0, 0%, 0%, 0.15) 20%, hsla(0, 0%, 0%, 0.25) 120%
     );
-  background-size: 100% 100%, 250% 250%;
-  background-position: center, var(--mx) var(--my);
-  mix-blend-mode: color-dodge;
+  background-size: 33% auto, 200% 700%, 300% 100%, 200% 100%;
+  background-position:
+    center center,
+    0% var(--background-y),
+    calc(var(--background-x) + var(--background-y) * 0.2) var(--background-y),
+    var(--background-x) var(--background-y);
+  background-blend-mode: exclusion, hue, hard-light;
+  filter: brightness(calc(var(--pointer-from-center) * 0.35 + 0.38)) contrast(2.05) saturate(1.55);
+  opacity: calc(0.45 + var(--card-opacity) * 0.55);
+}
+.ptcg-card[data-rarity="SR"] .ptcg-card__shine::after {
+  content: "";
+  background-position:
+    center center,
+    0% var(--background-y),
+    calc((var(--background-x) + var(--background-y) * 0.2) * -1) calc(var(--background-y) * -1),
+    var(--background-x) var(--background-y);
+  background-size: 33% auto, 200% 400%, 195% 100%, 200% 100%;
+  filter: brightness(calc(var(--pointer-from-center) * 0.45 + 0.78)) contrast(1.55) saturate(1.35);
+  mix-blend-mode: exclusion;
 }
 
-/* Real Tiled Poké Ball Holographic Watermark Overlay */
-.holo-pattern-pokeball {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='56' viewBox='0 0 56 56'%3E%3Cg fill='none' stroke='rgba(255,255,255,0.62)' stroke-width='2.1'%3E%3Ccircle cx='28' cy='28' r='16'/%3E%3Cline x1='12' y1='28' x2='22.5' y2='28'/%3E%3Cline x1='33.5' y1='28' x2='44' y2='28'/%3E%3Ccircle cx='28' cy='28' r='5.2'/%3E%3Ccircle cx='28' cy='28' r='2.1' fill='rgba(255,255,255,0.5)'/%3E%3C/g%3E%3C/svg%3E");
-  background-size: 46px 46px;
-  mix-blend-mode: color-dodge;
-  opacity: 0.55;
-  mask-image: radial-gradient(circle at var(--mx) var(--my), rgba(0, 0, 0, 1) 18%, rgba(0, 0, 0, 0.38) 72%);
-}
-
-/* Real Tiled Master Ball (M + Side Domes) Iridescent Holographic Watermark Overlay */
-.holo-pattern-masterball {
+/* 8. SSR (Shiny Super Rare): VMAX Geometric Foil + Cosmos Stardust + Glitter */
+.ptcg-card[data-rarity="SSR"] .ptcg-card__shine {
+  --space: 6%;
+  --angle: 133deg;
   background-image:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64' viewBox='0 0 64 64'%3E%3Cg fill='none' stroke='rgba(240,171,252,0.88)' stroke-width='2.2'%3E%3Ccircle cx='32' cy='32' r='18'/%3E%3Ccircle cx='21.5' cy='20.5' r='4.6' fill='rgba(232,121,249,0.42)'/%3E%3Ccircle cx='42.5' cy='20.5' r='4.6' fill='rgba(232,121,249,0.42)'/%3E%3Cpath d='M26 24 L27.5 16.5 L32 21.5 L36.5 16.5 L38 24' stroke='rgba(253,224,71,0.95)' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cline x1='14' y1='32' x2='26' y2='32'/%3E%3Cline x1='38' y1='32' x2='50' y2='32'/%3E%3Ccircle cx='32' cy='32' r='5.8'/%3E%3Ccircle cx='32' cy='32' r='2.4' fill='rgba(255,255,255,0.8)'/%3E%3C/g%3E%3C/svg%3E"),
-    linear-gradient(125deg, rgba(192, 108, 255, 0.36), rgba(244, 114, 182, 0.34), rgba(56, 189, 248, 0.34));
-  background-size: 52px 52px, 220% 220%;
-  background-position: center, var(--mx) var(--my);
+    url("./assets/foil/vmaxbg.jpg"),
+    repeating-linear-gradient(
+      -33deg,
+      hsl(188, 82%, 62%) calc(var(--space) * 1),
+      hsl(285, 82%, 68%) calc(var(--space) * 2),
+      hsl(210, 88%, 66%) calc(var(--space) * 3),
+      hsl(326, 80%, 66%) calc(var(--space) * 4),
+      hsl(172, 76%, 60%) calc(var(--space) * 5),
+      hsl(188, 82%, 62%) calc(var(--space) * 6)
+    ),
+    repeating-linear-gradient(
+      var(--angle),
+      hsla(227, 53%, 12%, 0.5) 0%, hsl(180, 14%, 56%) 2.5%, hsl(290, 58%, 62%) 5%, hsl(180, 14%, 56%) 7.5%, hsla(227, 53%, 12%, 0.5) 10%, hsla(227, 53%, 12%, 0.5) 15%
+    ),
+    radial-gradient(
+      farthest-corner circle at var(--pointer-x) var(--pointer-y),
+      hsla(189, 86%, 82%, 0.65) 0%, hsla(271, 68%, 74%, 0.55) 45%, hsla(325, 62%, 72%, 0.45) 85%
+    );
+  background-blend-mode: difference, luminosity, soft-light;
+  background-size: 60% 30%, 900% 900%, 500% 500%, 200% 200%;
+  background-position: center, var(--background-x) var(--background-y), var(--background-x) var(--background-y), var(--background-x) var(--background-y);
+  filter: brightness(calc(var(--pointer-from-center) * 0.4 + 0.45)) contrast(2.05) saturate(1.25);
+  opacity: calc(0.45 + var(--card-opacity) * 0.55);
+}
+.ptcg-card[data-rarity="SSR"] .ptcg-card__shine::before {
+  content: "";
+  background-image: url("./assets/foil/cosmos-middle-trans.png"), var(--glitter);
+  background-size: cover, 24% 24%;
+  background-position: var(--cosmosbg), calc(50% + (var(--pointer-from-left) - 0.5) * 6px) calc(50% + (var(--pointer-from-top) - 0.5) * 6px);
   mix-blend-mode: screen;
+  opacity: calc(0.38 + var(--card-opacity) * 0.5);
+}
+.ptcg-card[data-rarity="SSR"] .ptcg-card__shine::after {
+  content: "";
+  background-image: repeating-linear-gradient(
+    0deg,
+    var(--sunpillar-clr-1) 5%, var(--sunpillar-clr-4) 15%, var(--sunpillar-clr-5) 25%, var(--sunpillar-clr-6) 35%, var(--sunpillar-clr-1) 45%
+  );
+  background-size: 200% 500%;
+  background-position: 0% var(--background-y);
+  mix-blend-mode: lighten;
+  opacity: calc(0.28 + var(--card-opacity) * var(--pointer-from-center) * 0.55);
+}
+
+/* 9. SAR (Special Art Rare): Rainbow Alt + Illusion2 Engraving + Cosmos Stardust + Glitter */
+.ptcg-card[data-rarity="SAR"] .ptcg-card__shine {
+  --space: 5%;
+  --angle: 133deg;
+  --r-clr-1: hsl(0, 62%, 44%);
+  --r-clr-2: hsl(40, 65%, 48%);
+  --r-clr-3: hsl(110, 62%, 42%);
+  --r-clr-4: hsl(180, 65%, 42%);
+  --r-clr-5: hsl(215, 68%, 48%);
+  --r-clr-6: hsl(280, 64%, 44%);
+  background-image:
+    repeating-linear-gradient(
+      var(--angle),
+      hsla(283, 62%, 62%, 0.72) calc(var(--space) * 1),
+      hsla(2, 76%, 60%, 0.72) calc(var(--space) * 2),
+      hsla(53, 74%, 56%, 0.72) calc(var(--space) * 3),
+      hsla(138, 66%, 54%, 0.72) calc(var(--space) * 4),
+      hsla(186, 68%, 54%, 0.72) calc(var(--space) * 5),
+      hsla(228, 92%, 72%, 0.72) calc(var(--space) * 6),
+      hsla(283, 62%, 62%, 0.72) calc(var(--space) * 7)
+    ),
+    var(--glitter),
+    linear-gradient(
+      -30deg,
+      var(--r-clr-1), var(--r-clr-2), var(--r-clr-3), var(--r-clr-4), var(--r-clr-5), var(--r-clr-6),
+      var(--r-clr-1), var(--r-clr-2), var(--r-clr-3), var(--r-clr-4), var(--r-clr-5), var(--r-clr-6),
+      var(--r-clr-1)
+    );
+  background-size: 200% 400%, var(--glittersize) var(--glittersize), 400% 400%;
+  background-position: 0% var(--background-y), center center, calc(var(--background-x) * 1.5) calc(var(--background-y) * 1.5);
+  background-blend-mode: luminosity, overlay;
+  filter: brightness(calc(var(--pointer-from-center) * 0.32 + 0.42)) contrast(2.5) saturate(1.75);
+  opacity: calc(0.48 + var(--card-opacity) * 0.52);
+}
+.ptcg-card[data-rarity="SAR"] .ptcg-card__shine::before {
+  content: "";
+  background-image:
+    url("./assets/foil/illusion2.png"),
+    url("./assets/foil/cosmos-top-trans.png");
+  background-size: 36% auto, cover;
+  background-position: center, var(--cosmosbg);
+  background-blend-mode: screen;
+  mix-blend-mode: color-dodge;
+  filter: brightness(1.35) contrast(1.45);
+  opacity: calc(0.32 + var(--pointer-from-center) * 0.42);
+}
+.ptcg-card[data-rarity="SAR"] .ptcg-card__shine::after {
+  content: "";
+  background-image:
+    var(--glitter),
+    linear-gradient(
+      -60deg,
+      var(--r-clr-1), var(--r-clr-2), var(--r-clr-3), var(--r-clr-4), var(--r-clr-5), var(--r-clr-6),
+      var(--r-clr-1), var(--r-clr-2), var(--r-clr-3), var(--r-clr-4), var(--r-clr-5), var(--r-clr-6)
+    );
+  background-blend-mode: overlay;
+  background-size: var(--glittersize) var(--glittersize), 400% 400%;
+  background-position:
+    calc(50% - (var(--pointer-from-left) - 0.5) * 5px) calc(50% - (var(--pointer-from-top) - 0.5) * 5px),
+    calc(var(--background-x) * -1.5) calc(var(--background-y) * -1.5);
+  filter: brightness(calc(var(--pointer-from-center) * 0.45 + 0.55)) contrast(2.4) saturate(1.15);
+  mix-blend-mode: color-dodge;
+  opacity: calc(0.75 - var(--pointer-from-center) * 0.25);
+}
+
+/* 10. UR (Ultra Rare / Gold Hyper Rare): Secret Rare Geometric Gold Foil + Dual Parallax Glitter */
+.ptcg-card[data-rarity="UR"] .ptcg-card__shine {
+  --shift: 2px;
+  background-image:
+    var(--glitter),
+    var(--glitter),
+    conic-gradient(
+      var(--sunpillar-clr-4),
+      var(--sunpillar-clr-5),
+      var(--sunpillar-clr-6),
+      var(--sunpillar-clr-1),
+      var(--sunpillar-clr-4)
+    ),
+    radial-gradient(
+      farthest-corner circle at var(--pointer-x) var(--pointer-y),
+      hsla(46, 20%, 8%, 0.88) 10%,
+      hsla(48, 85%, 88%, 0.25) 90%
+    );
+  background-size: var(--glittersize) var(--glittersize), var(--glittersize) var(--glittersize), cover, cover;
+  background-position: 45% 45%, 55% 55%, center, center;
+  background-blend-mode: soft-light, hard-light, overlay;
+  mix-blend-mode: color-dodge;
+  filter: brightness(calc(0.45 + var(--pointer-from-center) * 0.28)) contrast(1.4) saturate(2.4);
+  opacity: calc(0.55 + var(--card-opacity) * 0.45);
+}
+.ptcg-card[data-rarity="UR"] .ptcg-card__shine::before {
+  content: "";
+  background-image:
+    url("./assets/foil/geometric.png"),
+    linear-gradient(45deg, hsl(44, 96%, 50%), hsl(52, 100%, 72%), hsl(38, 92%, 44%)),
+    radial-gradient(
+      farthest-corner circle at var(--pointer-x) var(--pointer-y),
+      hsla(48, 85%, 94%, 0.96) 10%,
+      hsl(0, 0%, 0%) 72%
+    );
+  background-size: 34% auto, cover, cover;
+  background-position: center, center, center;
+  background-blend-mode: hard-light, multiply;
+  mix-blend-mode: lighten;
+  filter: brightness(1.22) contrast(1.3) saturate(0.65);
   opacity: 0.78;
 }
-
-/* Reverse Mirror Metallic Foil (High-Class EM-SP) */
-.holo-pattern-mirror {
-  background-image: linear-gradient(
-    130deg,
-    rgba(226, 232, 240, 0.25) 0%,
-    rgba(255, 255, 255, 0.42) 35%,
-    rgba(125, 211, 252, 0.3) 60%,
-    rgba(203, 213, 225, 0.22) 100%
+.ptcg-card[data-rarity="UR"] .ptcg-card__shine::after {
+  content: "";
+  background-image: var(--glitter);
+  background-size: var(--glittersize) var(--glittersize);
+  background-position:
+    calc(50% - ((var(--shift) * 2) * var(--pointer-from-left)) + var(--shift))
+    calc(50% - ((var(--shift) * 2) * var(--pointer-from-top)) + var(--shift));
+  filter: brightness(calc(var(--pointer-from-center) * 0.65 + 0.65)) contrast(1.65) sepia(0.45) saturate(2);
+  mix-blend-mode: overlay;
+}
+.ptcg-card[data-rarity="UR"] .ptcg-card__glare {
+  background-image: radial-gradient(
+    farthest-corner circle at var(--pointer-x) var(--pointer-y),
+    hsla(48, 92%, 86%, 0.42) 0%,
+    hsl(26, 25%, 10%) 165%
   );
-  background-size: 240% 240%;
-  background-position: var(--mx) var(--my);
+  filter: brightness(1.3) contrast(1.45);
+  mix-blend-mode: hard-light;
+}
+
+/* Front Finish Overlays: Reverse-Holo Inverted Clipping (leaves artwork crisp!) */
+.ptcg-card__finish {
+  z-index: 4;
+}
+.ptcg-card[data-finish="mirror"] .ptcg-card__finish {
+  clip-path: var(--clip-invert);
+  background-image:
+    radial-gradient(circle at var(--pointer-x) var(--pointer-y), #fff 5%, #000 50%, #fff 80%),
+    linear-gradient(-45deg, #000 15%, #fff, #000 85%),
+    url("./assets/foil/metal.png");
+  background-blend-mode: soft-light, difference;
+  background-size: 120% 120%, 200% 200%, 40% auto;
+  background-position: center, calc(100% * var(--pointer-from-left)) calc(100% * var(--pointer-from-top)), center;
+  filter: brightness(0.65) contrast(1.6) saturate(1.1);
   mix-blend-mode: color-dodge;
-  opacity: 0.62;
+  opacity: calc(0.3 + var(--card-opacity) * 0.65);
+}
+.ptcg-card[data-finish="pokeball"] .ptcg-card__finish {
+  clip-path: var(--clip-invert);
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='56' viewBox='0 0 56 56'%3E%3Cg fill='none' stroke='rgba(255,255,255,0.78)' stroke-width='2'%3E%3Ccircle cx='28' cy='28' r='16'/%3E%3Cline x1='12' y1='28' x2='22.5' y2='28'/%3E%3Cline x1='33.5' y1='28' x2='44' y2='28'/%3E%3Ccircle cx='28' cy='28' r='5.2'/%3E%3Ccircle cx='28' cy='28' r='2.1' fill='rgba(255,255,255,0.7)'/%3E%3C/g%3E%3C/svg%3E"),
+    url("./assets/foil/metal.png"),
+    linear-gradient(-45deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0.08));
+  background-size: 44px 44px, 38% auto, 220% 220%;
+  background-position: center, center, var(--background-x) var(--background-y);
+  background-blend-mode: overlay, soft-light;
+  mix-blend-mode: color-dodge;
+  opacity: calc(0.42 + var(--card-opacity) * 0.48);
+}
+.ptcg-card[data-finish="masterball"] .ptcg-card__finish {
+  clip-path: var(--clip-invert);
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64' viewBox='0 0 64 64'%3E%3Cg fill='none' stroke='rgba(240,171,252,0.95)' stroke-width='2.2'%3E%3Ccircle cx='32' cy='32' r='18'/%3E%3Ccircle cx='21.5' cy='20.5' r='4.6' fill='rgba(232,121,249,0.5)'/%3E%3Ccircle cx='42.5' cy='20.5' r='4.6' fill='rgba(232,121,249,0.5)'/%3E%3Cpath d='M26 24 L27.5 16.5 L32 21.5 L36.5 16.5 L38 24' stroke='rgba(253,224,71,0.98)' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cline x1='14' y1='32' x2='26' y2='32'/%3E%3Cline x1='38' y1='32' x2='50' y2='32'/%3E%3Ccircle cx='32' cy='32' r='5.8'/%3E%3C/g%3E%3C/svg%3E"),
+    var(--glitter),
+    linear-gradient(125deg, rgba(192, 108, 255, 0.55), rgba(244, 114, 182, 0.5), rgba(56, 189, 248, 0.5));
+  background-size: 50px 50px, 24% 24%, 240% 240%;
+  background-position: center, center, var(--background-x) var(--background-y);
+  background-blend-mode: screen, overlay;
+  mix-blend-mode: screen;
+  opacity: calc(0.55 + var(--card-opacity) * 0.42);
 }
 
 /* =========================================================
-   Card Back & Edge Rarity Craftsmanship (for Slow Fan-Splay!)
+   Clean Scheme B Card Back & Metallic Fan-Peek Rim
+   Normal finish preserves authentic clean blue Pokémon card back;
+   special finishes (mirror / pokeball / masterball) add restrained holo overlay.
    ========================================================= */
 @keyframes rgbEdgeFlow {
   0% { background-position: 0% 0%; }
@@ -269,76 +887,124 @@
   animation: rgbEdgeFlow 2.2s linear infinite;
 }
 
-.back-craft-r {
-  background: linear-gradient(125deg, transparent 24%, rgba(186, 230, 253, 0.26) 50%, transparent 76%);
-  mix-blend-mode: screen;
+.ptcg-back {
+  --card-aspect: 0.718;
+  --card-radius: 4.55% / 3.5%;
+  --card-glow: transparent;
+  --pointer-x: 50%;
+  --pointer-y: 50%;
+  --pointer-from-center: 0;
+  --pointer-from-left: 0.5;
+  --pointer-from-top: 0.5;
+  --background-x: 50%;
+  --background-y: 50%;
+  --rotate-x: 0deg;
+  --rotate-y: 0deg;
+  --card-opacity: 0.28;
+
+  position: relative;
+  width: 100%;
+  aspect-ratio: var(--card-aspect);
+  perspective: 680px;
+  user-select: none;
 }
 
-.back-craft-rr {
-  background-image:
-    linear-gradient(125deg, transparent 18%, rgba(224, 231, 255, 0.38) 48%, rgba(129, 140, 248, 0.32) 56%, transparent 82%),
-    repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.08) 0px, rgba(255, 255, 255, 0.08) 2px, transparent 2px, transparent 10px);
-  mix-blend-mode: screen;
+.ptcg-back[data-rarity="RR"]  { --card-glow: rgba(129, 140, 248, 0.38); }
+.ptcg-back[data-rarity="ACE"] { --card-glow: rgba(236, 72, 153, 0.48); }
+.ptcg-back[data-rarity="AR"],
+.ptcg-back[data-rarity="S"]   { --card-glow: rgba(45, 212, 191, 0.38); }
+.ptcg-back[data-rarity="SR"]  { --card-glow: rgba(168, 85, 247, 0.45); }
+.ptcg-back[data-rarity="SSR"] { --card-glow: rgba(232, 121, 249, 0.48); }
+.ptcg-back[data-rarity="SAR"] { --card-glow: rgba(244, 114, 182, 0.55); }
+.ptcg-back[data-rarity="UR"]  { --card-glow: rgba(251, 191, 36, 0.62); }
+.ptcg-back[data-finish="masterball"] { --card-glow: rgba(217, 70, 239, 0.58); }
+
+.ptcg-back__rotator {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: var(--card-radius);
+  transform-style: preserve-3d;
+  transform: rotateY(var(--rotate-x)) rotateX(var(--rotate-y));
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  overflow: hidden;
+  background: #0b3b75;
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.12),
+    0 0 16px calc(-2px + var(--card-opacity) * 8px) var(--card-glow),
+    0 18px 34px -8px rgba(0, 0, 0, 0.85);
+  will-change: transform, box-shadow;
 }
 
-.back-craft-ace {
-  box-shadow: inset 0 0 0 5px rgba(255, 46, 147, 0.78), inset 0 0 22px rgba(255, 46, 147, 0.55);
-  background: linear-gradient(130deg, rgba(255, 46, 147, 0.18), transparent 45%, rgba(255, 130, 195, 0.28));
-  mix-blend-mode: screen;
+.ptcg-back__craft,
+.ptcg-back__finish,
+.ptcg-back__glare {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  border-radius: var(--card-radius);
 }
 
-.back-craft-ar {
-  box-shadow: inset 0 0 0 3px rgba(94, 234, 212, 0.72);
-  background: linear-gradient(120deg, rgba(45, 212, 191, 0.18), rgba(253, 224, 71, 0.16), rgba(56, 189, 248, 0.22));
-  mix-blend-mode: screen;
+.ptcg-back__craft {
+  background-image: url("./assets/foil/grain.webp");
+  background-size: 320px 320px;
+  mix-blend-mode: soft-light;
+  opacity: calc(0.18 + var(--card-opacity) * 0.24);
 }
+.ptcg-back[data-rarity="RR"] .ptcg-back__craft  { box-shadow: inset 0 0 0 1.5px rgba(165, 180, 252, 0.45); }
+.ptcg-back[data-rarity="ACE"] .ptcg-back__craft { box-shadow: inset 0 0 0 3px rgba(244, 63, 94, 0.72); }
+.ptcg-back[data-rarity="AR"] .ptcg-back__craft,
+.ptcg-back[data-rarity="S"] .ptcg-back__craft   { box-shadow: inset 0 0 0 2px rgba(94, 234, 212, 0.55); }
+.ptcg-back[data-rarity="SR"] .ptcg-back__craft  { box-shadow: inset 0 0 0 2.5px rgba(192, 132, 252, 0.65); }
+.ptcg-back[data-rarity="SSR"] .ptcg-back__craft { box-shadow: inset 0 0 0 2.5px rgba(232, 121, 249, 0.7); }
+.ptcg-back[data-rarity="SAR"] .ptcg-back__craft { box-shadow: inset 0 0 0 3px rgba(244, 114, 182, 0.75), inset 0 0 14px rgba(56, 189, 248, 0.25); }
+.ptcg-back[data-rarity="UR"] .ptcg-back__craft  { box-shadow: inset 0 0 0 3.5px rgba(251, 191, 36, 0.85), inset 0 0 16px rgba(251, 191, 36, 0.28); }
 
-.back-craft-sr {
-  box-shadow: inset 0 0 0 4px rgba(192, 132, 252, 0.8);
-  background-image:
-    repeating-radial-gradient(circle at 50% 50%, rgba(255, 255, 255, 0.2) 0px, rgba(255, 255, 255, 0.2) 1px, transparent 1.5px, transparent 4.5px),
-    linear-gradient(125deg, rgba(168, 85, 247, 0.24), rgba(56, 189, 248, 0.2), rgba(244, 114, 182, 0.22));
-  mix-blend-mode: screen;
+.ptcg-back[data-finish="mirror"] .ptcg-back__finish {
+  background-image: linear-gradient(
+    125deg,
+    transparent 18%,
+    rgba(226, 232, 240, 0.36) 44%,
+    rgba(255, 255, 255, 0.52) 50%,
+    rgba(125, 211, 252, 0.28) 56%,
+    transparent 82%
+  );
+  background-size: 240% 240%;
+  background-position: var(--background-x) var(--background-y);
+  mix-blend-mode: color-dodge;
+  opacity: calc(0.25 + var(--card-opacity) * 0.55);
 }
-
-.back-craft-shiny {
-  box-shadow: inset 0 0 0 4px rgba(186, 230, 253, 0.85);
-  background-image:
-    repeating-radial-gradient(circle at 50% 50%, rgba(255, 255, 255, 0.24) 0px, rgba(255, 255, 255, 0.24) 1px, transparent 1.5px, transparent 4px),
-    linear-gradient(135deg, rgba(103, 232, 249, 0.24), rgba(240, 171, 252, 0.26), rgba(255, 255, 255, 0.3));
-  mix-blend-mode: screen;
-}
-
-.back-craft-sar {
-  box-shadow: inset 0 0 0 5px rgba(244, 114, 182, 0.78), inset 0 0 24px rgba(56, 189, 248, 0.45);
-  background-image:
-    repeating-radial-gradient(circle at 50% 50%, rgba(255, 255, 255, 0.24) 0px, rgba(255, 255, 255, 0.24) 1px, transparent 1.5px, transparent 4.5px),
-    linear-gradient(115deg, rgba(255, 59, 154, 0.34), rgba(253, 224, 71, 0.32), rgba(52, 211, 153, 0.32), rgba(56, 189, 248, 0.34), rgba(192, 132, 252, 0.34));
-  mix-blend-mode: screen;
-}
-
-.back-craft-ur {
-  box-shadow: inset 0 0 0 6px rgba(251, 191, 36, 0.92), inset 0 0 28px rgba(251, 191, 36, 0.55);
-  background-image:
-    repeating-radial-gradient(circle at 50% 50%, rgba(255, 243, 176, 0.28) 0px, rgba(255, 243, 176, 0.28) 1px, transparent 1.5px, transparent 4px),
-    linear-gradient(125deg, rgba(251, 191, 36, 0.28), rgba(255, 251, 210, 0.48) 50%, rgba(217, 119, 6, 0.32));
-  mix-blend-mode: screen;
-}
-
-.back-craft-pokeball {
-  box-shadow: inset 0 0 0 3px rgba(251, 113, 133, 0.65);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='56' viewBox='0 0 56 56'%3E%3Cg fill='none' stroke='rgba(255,255,255,0.45)' stroke-width='2'%3E%3Ccircle cx='28' cy='28' r='15'/%3E%3Cline x1='13' y1='28' x2='23' y2='28'/%3E%3Cline x1='33' y1='28' x2='43' y2='28'/%3E%3Ccircle cx='28' cy='28' r='5'/%3E%3C/g%3E%3C/svg%3E");
+.ptcg-back[data-finish="pokeball"] .ptcg-back__finish {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='56' viewBox='0 0 56 56'%3E%3Cg fill='none' stroke='rgba(255,255,255,0.78)' stroke-width='2'%3E%3Ccircle cx='28' cy='28' r='16'/%3E%3Cline x1='12' y1='28' x2='22.5' y2='28'/%3E%3Cline x1='33.5' y1='28' x2='44' y2='28'/%3E%3Ccircle cx='28' cy='28' r='5.2'/%3E%3C/g%3E%3C/svg%3E");
   background-size: 46px 46px;
+  mix-blend-mode: color-dodge;
+  -webkit-mask-image: radial-gradient(circle at var(--pointer-x) var(--pointer-y), #000 16%, rgba(0, 0, 0, 0.22) 72%);
+  mask-image: radial-gradient(circle at var(--pointer-x) var(--pointer-y), #000 16%, rgba(0, 0, 0, 0.22) 72%);
+  opacity: calc(0.38 + var(--card-opacity) * 0.45);
+}
+.ptcg-back[data-finish="masterball"] .ptcg-back__finish {
+  box-shadow: inset 0 0 0 3px rgba(232, 121, 249, 0.85);
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64' viewBox='0 0 64 64'%3E%3Cg fill='none' stroke='rgba(240,171,252,0.92)' stroke-width='2.1'%3E%3Ccircle cx='32' cy='32' r='18'/%3E%3Ccircle cx='21.5' cy='20.5' r='4.4' fill='rgba(232,121,249,0.45)'/%3E%3Ccircle cx='42.5' cy='20.5' r='4.4' fill='rgba(232,121,249,0.45)'/%3E%3Cpath d='M26 24 L27.5 16.5 L32 21.5 L36.5 16.5 L38 24' stroke='rgba(253,224,71,0.95)' stroke-width='2.1'/%3E%3Cline x1='14' y1='32' x2='26' y2='32'/%3E%3Cline x1='38' y1='32' x2='50' y2='32'/%3E%3Ccircle cx='32' cy='32' r='5.6'/%3E%3C/g%3E%3C/svg%3E"),
+    url("./assets/foil/glitter.png");
+  background-size: 50px 50px, 26% 26%;
+  background-blend-mode: screen;
   mix-blend-mode: screen;
+  -webkit-mask-image: radial-gradient(circle at var(--pointer-x) var(--pointer-y), #000 22%, rgba(0, 0, 0, 0.35) 80%);
+  mask-image: radial-gradient(circle at var(--pointer-x) var(--pointer-y), #000 22%, rgba(0, 0, 0, 0.35) 80%);
+  opacity: calc(0.45 + var(--card-opacity) * 0.45);
 }
 
-.back-craft-masterball {
-  box-shadow: inset 0 0 0 4px rgba(232, 121, 249, 0.88), inset 0 0 22px rgba(192, 108, 255, 0.52);
-  background-image:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64' viewBox='0 0 64 64'%3E%3Cg fill='none' stroke='rgba(240,171,252,0.75)' stroke-width='2.1'%3E%3Ccircle cx='32' cy='32' r='17'/%3E%3Ccircle cx='22' cy='21' r='4.2' fill='rgba(232,121,249,0.4)'/%3E%3Ccircle cx='42' cy='21' r='4.2' fill='rgba(232,121,249,0.4)'/%3E%3Cpath d='M26 24 L27.5 16.5 L32 21.5 L36.5 16.5 L38 24' stroke='rgba(253,224,71,0.92)' stroke-width='2.1'/%3E%3Cline x1='15' y1='32' x2='26' y2='32'/%3E%3Cline x1='38' y1='32' x2='49' y2='32'/%3E%3Ccircle cx='32' cy='32' r='5.5'/%3E%3C/g%3E%3C/svg%3E"),
-    linear-gradient(125deg, rgba(192, 108, 255, 0.25), rgba(244, 114, 182, 0.24), rgba(56, 189, 248, 0.24));
-  background-size: 52px 52px, 100% 100%;
-  mix-blend-mode: screen;
+.ptcg-back__glare {
+  background-image: radial-gradient(
+    farthest-corner circle at var(--pointer-x) var(--pointer-y),
+    rgba(255, 255, 255, 0.36) 4%,
+    rgba(255, 255, 255, 0.1) 24%,
+    rgba(0, 0, 0, 0.22) 95%
+  );
+  mix-blend-mode: soft-light;
+  opacity: calc(0.15 + var(--card-opacity) * 0.7);
 }
 
 /* =========================================================
@@ -403,4 +1069,44 @@
 }
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(16, 185, 129, 0.65);
+}
+
+/* =========================================================
+   Motion Safety & Accessibility (OS + In-Game Reduce Motion)
+   ========================================================= */
+@media (prefers-reduced-motion: reduce) {
+  .animate-hit-shake,
+  .animate-swipe-hint,
+  .animate-particle,
+  .animate-delta-float,
+  .animate-toast-in,
+  .back-edge-rgb,
+  .animate-ping,
+  .animate-pulse,
+  .animate-bounce {
+    animation: none !important;
+  }
+
+  .ptcg-card__rotator,
+  .ptcg-back__rotator {
+    transition: none !important;
+  }
+}
+
+:root[data-reduce-motion="true"] .animate-hit-shake,
+:root[data-reduce-motion="true"] .animate-swipe-hint,
+:root[data-reduce-motion="true"] .animate-particle,
+:root[data-reduce-motion="true"] .animate-delta-float,
+:root[data-reduce-motion="true"] .animate-toast-in,
+:root[data-reduce-motion="true"] .back-edge-rgb,
+:root[data-reduce-motion="true"] .animate-ping,
+:root[data-reduce-motion="true"] .animate-pulse,
+:root[data-reduce-motion="true"] .animate-bounce {
+  animation: none !important;
+}
+
+:root[data-reduce-motion="true"] .ptcg-card__rotator,
+:root[data-reduce-motion="true"] .ptcg-back__rotator,
+:root[data-reduce-motion="true"] * {
+  scroll-behavior: auto !important;
 }

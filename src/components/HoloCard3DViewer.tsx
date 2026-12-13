@@ -1035,10 +1035,17 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={`360度全息鉴赏 ${holo?.title ?? card.zhName}`}
       className={`fixed inset-0 z-50 flex flex-col overflow-hidden transition-colors duration-300 ${
         darkTheme ? 'bg-slate-950 text-white' : 'bg-white text-neutral-950'
       }`}
-      style={{ fontFamily: 'Inter, system-ui, sans-serif' }}
+      style={{
+        fontFamily: 'Inter, system-ui, sans-serif',
+        paddingTop: 'var(--safe-zone-y)',
+        paddingBottom: 'var(--safe-zone-y)',
+      }}
     >
       {/* FULL-SCREEN PROJECTED EX CARD BACKGROUND LAYER */}
       {exBackdropOn && (
@@ -1070,35 +1077,38 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
 
       {/* Header */}
       <header
-        className={`relative z-10 flex flex-wrap items-center justify-between gap-4 px-6 py-4 ${
-          darkTheme ? 'bg-gradient-to-b from-slate-950/75 to-transparent' : ''
+        className={`hud-safe-x relative z-10 flex flex-wrap items-center justify-between gap-4 py-4 ${
+          darkTheme ? 'bg-gradient-to-b from-slate-950/85 to-transparent' : ''
         }`}
       >
         <div>
           <div
-            className={`text-[11px] font-bold tracking-[0.22em] ${
-              darkTheme ? 'text-emerald-300/90' : 'text-neutral-500'
+            className={`text-xs font-bold tracking-[0.18em] ${
+              darkTheme ? 'hud-text-shadow text-emerald-300' : 'text-neutral-600'
             }`}
           >
             HOLO CARD STUDIO · 360° FREE ORBIT · {RARITY_LABELS[card.rarity]}
             {finish !== 'normal' ? ` · ${FINISH_LABELS[finish]}` : ''}
           </div>
           <div className="mt-1 flex items-baseline gap-3">
-            <h2 className="text-xl font-extrabold tracking-tight">{holo?.title ?? card.zhName}</h2>
-            <span className={`text-xs font-medium ${darkTheme ? 'text-slate-300' : 'text-neutral-500'}`}>
+            <h2 className={`text-xl font-extrabold tracking-tight ${darkTheme ? 'hud-text-shadow' : ''}`}>
+              {holo?.title ?? card.zhName}
+            </h2>
+            <span className={`text-xs font-semibold ${darkTheme ? 'hud-text-shadow text-slate-200' : 'text-neutral-600'}`}>
               {holo?.subtitle ?? `${card.setId} · ${card.cardNumber}`}
               {grade !== 'NONE' ? ` · GRADE ${grade}` : ''}
             </span>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 text-xs font-bold tracking-wider">
+        <div className="flex flex-wrap items-center gap-2 text-xs font-bold tracking-wider">
           {isEx && (
             <button
+              type="button"
               onClick={() => setExBackdropOn((v) => !v)}
-              className={`cursor-pointer rounded px-2.5 py-1 transition ${
+              className={`min-h-[40px] cursor-pointer rounded-xl px-3 py-1.5 transition ${
                 exBackdropOn
-                  ? 'bg-emerald-400 text-slate-950'
+                  ? 'bg-emerald-400 text-slate-950 hover:bg-emerald-300'
                   : 'border border-neutral-300 text-neutral-800 hover:bg-neutral-100'
               }`}
             >
@@ -1106,66 +1116,78 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
             </button>
           )}
           <button
+            type="button"
             onClick={() => ctrlRef.current.setAutoMode?.(autoMode === 'spin360' ? 'off' : 'spin360')}
-            className={`cursor-pointer px-2.5 py-1 ${
+            className={`min-h-[40px] cursor-pointer rounded-xl px-3 py-1.5 transition ${
               autoMode === 'spin360'
                 ? darkTheme
                   ? 'bg-white text-slate-950'
                   : 'bg-neutral-950 text-white'
                 : darkTheme
-                ? 'text-slate-200 hover:text-emerald-300'
-                : 'text-neutral-900 hover:text-emerald-700'
+                ? 'bg-slate-900/70 text-slate-100 hover:text-emerald-300'
+                : 'text-neutral-900 hover:bg-neutral-100 hover:text-emerald-700'
             }`}
           >
             {autoMode === 'spin360' ? '360° SPINNING' : '360° SPIN'}
           </button>
           <button
+            type="button"
             onClick={() => ctrlRef.current.setAutoMode?.(autoMode === 'float' ? 'off' : 'float')}
-            className={`cursor-pointer px-2 py-1 ${
+            className={`min-h-[40px] cursor-pointer rounded-xl px-3 py-1.5 transition ${
               autoMode === 'float'
                 ? darkTheme
-                  ? 'text-emerald-300 underline underline-offset-4'
-                  : 'text-emerald-700 underline underline-offset-4'
+                  ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/50'
+                  : 'bg-emerald-100 text-emerald-800'
                 : darkTheme
-                ? 'text-slate-200 hover:text-emerald-300'
-                : 'text-neutral-900 hover:text-emerald-700'
+                ? 'bg-slate-900/70 text-slate-100 hover:text-emerald-300'
+                : 'text-neutral-900 hover:bg-neutral-100 hover:text-emerald-700'
             }`}
           >
             FLOAT
           </button>
           <button
+            type="button"
             onClick={() => ctrlRef.current.flip180?.()}
-            className={`cursor-pointer px-2 py-1 ${
-              darkTheme ? 'text-slate-200 hover:text-emerald-300' : 'text-neutral-900 hover:text-emerald-700'
+            className={`min-h-[40px] cursor-pointer rounded-xl px-3 py-1.5 transition ${
+              darkTheme
+                ? 'bg-slate-900/70 text-slate-100 hover:text-emerald-300'
+                : 'text-neutral-900 hover:bg-neutral-100 hover:text-emerald-700'
             }`}
           >
             FLIP 180°
           </button>
           <button
+            type="button"
             onClick={() => ctrlRef.current.reset?.()}
-            className={`cursor-pointer px-2 py-1 ${
-              darkTheme ? 'text-slate-200 hover:text-emerald-300' : 'text-neutral-900 hover:text-emerald-700'
+            className={`min-h-[40px] cursor-pointer rounded-xl px-3 py-1.5 transition ${
+              darkTheme
+                ? 'bg-slate-900/70 text-slate-100 hover:text-emerald-300'
+                : 'text-neutral-900 hover:bg-neutral-100 hover:text-emerald-700'
             }`}
           >
             RESET
           </button>
           <button
+            type="button"
             onClick={() => ctrlRef.current.savePng?.()}
-            className={`cursor-pointer px-2 py-1 ${
-              darkTheme ? 'text-slate-200 hover:text-emerald-300' : 'text-neutral-900 hover:text-emerald-700'
+            className={`min-h-[40px] cursor-pointer rounded-xl px-3 py-1.5 transition ${
+              darkTheme
+                ? 'bg-slate-900/70 text-slate-100 hover:text-emerald-300'
+                : 'text-neutral-900 hover:bg-neutral-100 hover:text-emerald-700'
             }`}
           >
             SAVE PNG
           </button>
           <button
+            type="button"
             onClick={onClose}
-            className={`cursor-pointer px-3.5 py-1.5 ${
+            className={`min-h-[42px] cursor-pointer rounded-xl px-4 py-1.5 font-black transition ${
               darkTheme
                 ? 'bg-white text-slate-950 hover:bg-slate-200'
                 : 'bg-neutral-950 text-white hover:bg-neutral-800'
             }`}
           >
-            关闭返回
+            关闭返回 (Esc)
           </button>
         </div>
       </header>

@@ -228,14 +228,15 @@ function UpgradeRow({
         <div className="text-[11px] text-slate-400">{desc}</div>
       </div>
       {maxed || cost === undefined ? (
-        <span className="shrink-0 rounded-lg bg-emerald-500/15 px-3 py-1.5 text-[11px] font-black text-emerald-400">
-          已满级
+        <span className="shrink-0 rounded-xl bg-emerald-500/15 px-3.5 py-2 text-xs font-black text-emerald-300">
+          ◆ 已满级
         </span>
       ) : (
         <button
+          type="button"
           onClick={() => onBuy(cost)}
           disabled={cash < cost}
-          className="shrink-0 cursor-pointer rounded-lg bg-amber-400 px-3 py-1.5 font-mono text-xs font-black text-slate-950 hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-40"
+          className="min-h-[44px] min-w-[76px] shrink-0 cursor-pointer rounded-xl bg-amber-400 px-4 py-2 font-mono text-sm font-black text-slate-950 hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-40 transition"
         >
           ${cost}
         </button>

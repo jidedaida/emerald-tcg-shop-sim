@@ -426,8 +426,35 @@ export const PackOpener: React.FC<Props> = ({
     ? getBackCraftStyle(CATALOG.byId[hoveredFanCard.templateId].rarity, hoveredFanCard.finish)
     : null;
 
+  // Keyboard flip / next / inspect shortcuts during card reveal
+  useEffect(() => {
+    if (stage !== 'revealing') return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === ' ' || e.key === 'Enter' || e.key === 'ArrowRight') {
+        // Avoid double-triggering if user explicitly focused a button and hit Enter/Space
+        if (document.activeElement?.tagName === 'BUTTON' && e.key !== 'ArrowRight') return;
+        e.preventDefault();
+        if (!isFlipped) {
+          flipCurrentCard();
+        } else {
+          flickCurrentCard(-480, -90);
+        }
+      } else if (e.key.toLowerCase() === 'i' && isFlipped && currentCard) {
+        e.preventDefault();
+        onInspect3D(currentCard);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [stage, isFlipped, currentCard, onInspect3D]);
+
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/94 p-3 sm:p-4 backdrop-blur-md">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="3D 铝箔卡包拆封台"
+      className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/94 p-3 sm:p-4 backdrop-blur-md"
+    >
       {/* FULL-SCREEN PROJECTED EX CARD BACKGROUND BEHIND THE REVEAL MODAL */}
       {stage === 'revealing' && currentExBgUrl && (
         <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden transition-opacity duration-500">
@@ -484,9 +511,11 @@ export const PackOpener: React.FC<Props> = ({
 
           <div className="flex items-center gap-2">
             <button
+              type="button"
               onClick={toggleMute}
+              aria-label={muted ? '开启拆包音效' : '静音'}
               title={muted ? '开启拆包音效' : '静音'}
-              className="cursor-pointer rounded-lg border border-slate-700 p-1.5 text-slate-300 hover:bg-slate-800"
+              className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-xl border border-slate-700 text-slate-200 hover:bg-slate-800 transition"
             >
               {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4 text-emerald-400" />}
             </button>

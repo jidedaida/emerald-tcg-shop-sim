@@ -46,24 +46,30 @@ export const GradingRevealModal: React.FC<Props> = ({
   const allRevealed = revealed.size >= items.length;
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/90 p-4 backdrop-blur-md">
-      <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-indigo-400/50 bg-slate-900 shadow-2xl">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="晨间评级快递开盒出分"
+      className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/90 p-4 backdrop-blur-md"
+    >
+      <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border-2 border-indigo-400/60 bg-slate-900 shadow-2xl">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-5 py-3.5">
           <div>
-            <div className="flex items-center gap-2 text-sm font-black text-indigo-300">
-              <PackageOpen className="h-4 w-4 text-amber-300" />
+            <div className="flex items-center gap-2 text-base font-black text-indigo-200">
+              <PackageOpen className="h-5 w-5 text-amber-300" />
               晨间评级快递到件 · 共 {items.length} 张待开盒出分！
             </div>
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-slate-300">
               点击封箱逐张揭晓 EGA 评级分数，已评级的卡牌点击卡面可进入 360° 3D 亚克力砖鉴赏！
             </p>
           </div>
           {!allRevealed && (
             <button
+              type="button"
               onClick={revealAll}
-              className="cursor-pointer rounded-xl bg-amber-400 px-3.5 py-1.5 text-xs font-black text-slate-950 hover:bg-amber-300"
+              className="min-h-[44px] cursor-pointer rounded-xl bg-amber-400 px-4 py-2 text-xs sm:text-sm font-black text-slate-950 hover:bg-amber-300 transition"
             >
-              一键全部拆封
+              ★ 一键全部拆封
             </button>
           )}
         </div>
@@ -110,21 +116,22 @@ export const GradingRevealModal: React.FC<Props> = ({
                   onInspect3D={() => onInspect3D(item.card)}
                   footer={
                     <div className="space-y-1.5 border-t border-slate-800 pt-2 text-[11px]">
-                      <div className="flex items-center justify-between">
-                        <span className="text-slate-400">评级净收益</span>
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-slate-300">评级净收益</span>
                         <span
                           className={`font-mono font-black ${
-                            netDelta >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                            netDelta >= 0 ? 'text-emerald-300' : 'text-rose-300'
                           }`}
                         >
-                          {netDelta >= 0 ? '+' : ''}${netDelta.toFixed(2)}
+                          {netDelta >= 0 ? `▲ +$${netDelta.toFixed(2)}` : `▼ -$${Math.abs(netDelta).toFixed(2)}`}
                         </span>
                       </div>
                       <button
+                        type="button"
                         onClick={() => onInspect3D(item.card)}
-                        className="flex w-full cursor-pointer items-center justify-center gap-1 rounded-lg bg-white/10 py-1.5 text-[11px] font-bold text-white hover:bg-white/20"
+                        className="flex min-h-[38px] w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-white/10 py-1.5 text-xs font-bold text-white hover:bg-white/20 transition"
                       >
-                        <Eye className="h-3.5 w-3.5" />
+                        <Eye className="h-4 w-4" />
                         3D 亚克力砖鉴赏
                       </button>
                     </div>

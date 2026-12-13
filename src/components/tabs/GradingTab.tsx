@@ -140,21 +140,23 @@ export const GradingTab: React.FC<Props> = ({
                     onInspect3D={() => onInspect3D({ card: tpl, finish: card.finish })}
                     footer={
                       <div className="space-y-1.5">
-                        {hint && <div className={`text-[10px] font-bold ${hint.color}`}>{hint.label}</div>}
+                        {hint && <div className={`text-xs font-bold ${hint.color}`}>◆ {hint.label}</div>}
                         <button
+                          type="button"
                           onClick={() => onSubmitGrading(card, false)}
                           disabled={!hasVoucher && state.cash < gradingCfg.fee}
-                          className="w-full cursor-pointer rounded-lg bg-indigo-500 py-1.5 text-[11px] font-black text-white hover:bg-indigo-400 disabled:opacity-40"
+                          className="min-h-[40px] w-full cursor-pointer rounded-xl bg-indigo-500 py-2 text-xs font-black text-white hover:bg-indigo-400 disabled:cursor-not-allowed disabled:opacity-40 transition"
                         >
                           {hasVoucher ? `免费券送检 (${gradingCfg.days}天)` : `标准 -$${gradingCfg.fee} (${gradingCfg.days}天)`}
                         </button>
                         {gradingCfg.days > 1 && (
                           <button
+                            type="button"
                             onClick={() => onSubmitGrading(card, true)}
                             disabled={state.cash < expeditedCfg.fee}
-                            className="flex w-full cursor-pointer items-center justify-center gap-1 rounded-lg border border-amber-400/40 bg-amber-400/15 py-1 text-[10px] font-bold text-amber-200 hover:bg-amber-400/25 disabled:opacity-40"
+                            className="flex min-h-[38px] w-full cursor-pointer items-center justify-center gap-1 rounded-xl border border-amber-400/45 bg-amber-400/15 py-1.5 text-xs font-bold text-amber-200 hover:bg-amber-400/25 disabled:cursor-not-allowed disabled:opacity-40 transition"
                           >
-                            <Zap className="h-3 w-3" />
+                            <Zap className="h-3.5 w-3.5" />
                             加急次日 -${expeditedCfg.fee}
                           </button>
                         )}

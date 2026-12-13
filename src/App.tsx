@@ -7,8 +7,11 @@ import {
   Package,
   Play,
   ShieldCheck,
+  SlidersHorizontal,
   Store,
   TrendingUp,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { CATALOG, SET_DEFINITIONS } from './data/catalog';
 import {
@@ -44,17 +47,44 @@ import { InventoryTab } from './components/tabs/InventoryTab';
 import { GradingTab } from './components/tabs/GradingTab';
 import { DexTab } from './components/tabs/DexTab';
 import { UpgradesTab } from './components/tabs/UpgradesTab';
+import {
+  ConfirmResetModal,
+  ConsolePromptBar,
+  HudSettingsModal,
+  type NoticeItem,
+  type NoticeTone,
+  NotificationStack,
+} from './components/GameHudOverlays';
+import { useUiSettings } from './hooks/useUiSettings';
+import { useGameInput } from './hooks/useGameInput';
+import { packSfx } from './utils/sfx';
 
 const HoloCard3DViewer = lazy(() => import('./components/HoloCard3DViewer'));
 const PackOpener = lazy(() => import('./components/PackOpener'));
 
 type TabKey = 'packs' | 'shop' | 'inventory' | 'grading' | 'dex' | 'upgrades';
+const TAB_ORDER: TabKey[] = ['packs', 'shop', 'inventory', 'grading', 'dex', 'upgrades'];
+
+interface CashDeltaPop {
+  id: number;
+  delta: number;
+}
 
 export default function App() {
   const [state, setState] = useState<GameState>(() => loadGameState());
   const [tab, setTab] = useState<TabKey>('packs');
-  const [toast, setToast] = useState<string | null>(null);
-  const toastTimerRef = useRef<number | null>(null);
+  const [notices, setNotices] = useState<NoticeItem[]>([]);
+  const [noticeHistory, setNoticeHistory] = useState<NoticeItem[]>([]);
+  const noticeIdRef = useRef(1);
+  const noticeTimersRef = useRef<Map<number, number>>(new Map());
+
+  const [showHudSettings, setShowHudSettings] = useState(false);
+  const [showResetConfirm, setShowResetConfirm] = useState(false);
+  const [cashPops, setCashPops] = useState<CashDeltaPop[]>([]);
+  const prevCashRef = useRef(state.cash);
+  const popIdRef = useRef(1);
+
+  const { settings, updateSettings, toggleMute } = useUiSettings();
 
   // Active 3D Holo Card Studio modal
   const [inspectTarget, setInspectTarget] = useState<{
@@ -63,36 +93,114 @@ export default function App() {
     grade?: GradeRank;
   } | null>(null);
 
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-    if (toastTimerRef.current !== null) {
-      window.clearTimeout(toastTimerRef.current);
+  const dismissNotice = useCallback((id: number) => {
+    const timer = noticeTimersRef.current.get(id);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      noticeTimersRef.current.delete(id);
     }
-    toastTimerRef.current = window.setTimeout(() => {
-      toastTimerRef.current = null;
-      setToast(null);
-    }, 3400);
+    setNotices((prev) => prev.filter((n) => n.id !== id));
   }, []);
 
+  const showToast = useCallback(
+    (msg: string, tone?: NoticeTone) => {
+      const inferredTone: NoticeTone =
+        tone ??
+        (msg.includes('失败') || msg.includes('不足') || msg.includes('⚠️')
+          ? 'warning'
+          : msg.includes('成交') || msg.includes('成功') || msg.includes('领取') || msg.includes('售出') || msg.includes('入库')
+          ? 'success'
+          : 'info');
+
+      const now = new Date();
+      const timestamp = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(
+        now.getSeconds()
+      ).padStart(2, '0')}`;
+
+      let activeId = 0;
+      setNotices((prev) => {
+        const existing = prev.find((n) => n.message === msg);
+        if (existing) {
+          activeId = existing.id;
+          return prev.map((n) =>
+            n.id === existing.id ? { ...n, count: (n.count ?? 1) + 1, timestamp } : n
+          );
+        }
+        const id = noticeIdRef.current++;
+        activeId = id;
+        const item: NoticeItem = { id, message: msg, tone: inferredTone, timestamp };
+        // Keep max 3 visible notifications simultaneously
+        const next = [...prev, item];
+        if (next.length > 3) {
+          const evicted = next.shift()!;
+          const oldTimer = noticeTimersRef.current.get(evicted.id);
+          if (oldTimer !== undefined) {
+            window.clearTimeout(oldTimer);
+            noticeTimersRef.current.delete(evicted.id);
+          }
+        }
+        return next;
+      });
+
+      setNoticeHistory((prev) => {
+        const id = activeId || noticeIdRef.current++;
+        return [{ id, message: msg, tone: inferredTone, timestamp }, ...prev].slice(0, 24);
+      });
+
+      if (activeId) {
+        const existingTimer = noticeTimersRef.current.get(activeId);
+        if (existingTimer !== undefined) window.clearTimeout(existingTimer);
+        const duration = inferredTone === 'critical' ? 5200 : inferredTone === 'warning' ? 4200 : 3400;
+        const timerId = window.setTimeout(() => {
+          noticeTimersRef.current.delete(activeId);
+          setNotices((prev) => prev.filter((n) => n.id !== activeId));
+        }, duration);
+        noticeTimersRef.current.set(activeId, timerId);
+      }
+    },
+    []
+  );
+
   useEffect(() => {
+    const timers = noticeTimersRef.current;
     return () => {
-      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+      timers.forEach((t) => window.clearTimeout(t));
+      timers.clear();
     };
   }, []);
+
+  // Track cash deltas for subtle HUD floating feedback numbers
+  useEffect(() => {
+    const diff = Math.round((state.cash - prevCashRef.current) * 100) / 100;
+    prevCashRef.current = state.cash;
+    if (Math.abs(diff) < 0.01) return;
+    const id = popIdRef.current++;
+    setCashPops((prev) => [...prev.slice(-2), { id, delta: diff }]);
+    const t = window.setTimeout(() => {
+      setCashPops((prev) => prev.filter((p) => p.id !== id));
+    }, 1100);
+    return () => window.clearTimeout(t);
+  }, [state.cash]);
 
   // Debounced auto-save to localStorage (avoids blocking UI on rapid slider drags)
   useEffect(() => {
     const id = window.setTimeout(() => {
       const res = saveGameState(state);
       if (!res.ok) {
-        showToast(`⚠️ 存档写入失败（${res.error ?? '空间不足'}），建议导出 JSON 备份或清理多余普通卡`);
+        showToast(`存档写入失败（${res.error ?? '空间不足'}），建议导出 JSON 备份或清理多余普通卡`, 'critical');
       }
     }, 180);
     return () => window.clearTimeout(id);
   }, [state, showToast]);
 
   const shopLv = getShopLevel(state.repXp);
+  const prevLvXp = SHOP_LEVEL_THRESHOLDS[Math.max(0, shopLv - 1)] ?? 0;
   const nextLvXp = SHOP_LEVEL_THRESHOLDS[Math.min(SHOP_LEVEL_THRESHOLDS.length - 1, shopLv)] ?? state.repXp;
+  const repProgressPct =
+    nextLvXp <= prevLvXp
+      ? 100
+      : Math.min(100, Math.max(0, Math.round(((state.repXp - prevLvXp) / (nextLvXp - prevLvXp)) * 100)));
+
   const displayStats = useMemo(() => getDisplayCaseStats(state), [state]);
   const shelfCap = getShelfCapacity(state.upgrades);
   const displayCap = getDisplayCapacity(state.upgrades);
@@ -116,6 +224,13 @@ export default function App() {
     () => ACHIEVEMENTS.filter((a) => !state.claimedAchievements.includes(a.id) && a.check(state)),
     [state]
   );
+
+  const switchTab = useCallback((nextTab: TabKey) => {
+    setTab((prev) => {
+      if (prev !== nextTab) packSfx.playUiTab();
+      return nextTab;
+    });
+  }, []);
 
   // ==========================================
   // ACTIONS
@@ -436,6 +551,11 @@ export default function App() {
     const next = simulateShopDay(state);
     setState(next);
     const sum = next.lastDaySummary!;
+    if (sum.sales.length > 0) {
+      packSfx.playCoinGain();
+    } else {
+      packSfx.playUiConfirm();
+    }
     const reliefNote = sum.reliefBonus ? ` · 触发大木图鉴调研补贴 +$${sum.reliefBonus}！` : '';
     const msg =
       sum.sales.length > 0
@@ -443,13 +563,14 @@ export default function App() {
           (sum.gradedReadyCount > 0 ? ` · ${sum.gradedReadyCount} 张评级快递已到件！` : '') +
           reliefNote
         : `Day ${sum.day} 结束：进店 ${sum.visitors} 人，暂无成交（记得把卡上架货架并调优溢价哦！）` + reliefNote;
-    showToast(msg);
+    showToast(msg, sum.sales.length > 0 ? 'success' : 'info');
     setTab('shop');
   };
 
   const handleAcceptVipOffer = () => {
     const offer = state.pendingVipOffer;
     if (!offer) return;
+    packSfx.playCoinGain();
     setState((prev) => ({
       ...prev,
       cash: Math.round((prev.cash + offer.offerPrice) * 100) / 100,
@@ -459,12 +580,13 @@ export default function App() {
       shelf: prev.shelf.filter((s) => s.cardUid !== offer.cardUid),
       pendingVipOffer: null,
     }));
-    showToast(`VIP 买断成交！+$${offer.offerPrice.toFixed(2)}，声望 +35！`);
+    showToast(`VIP 买断成交！+$${offer.offerPrice.toFixed(2)}，声望 +35！`, 'success');
   };
 
   const handleClaimAchievement = (achId: string) => {
     const def = ACHIEVEMENTS.find((a) => a.id === achId);
     if (!def || state.claimedAchievements.includes(achId)) return;
+    packSfx.playCoinGain();
     setState((prev) => ({
       ...prev,
       cash: Math.round((prev.cash + def.cashReward) * 100) / 100,
@@ -474,24 +596,28 @@ export default function App() {
     }));
     showToast(
       `领取成就「${def.title}」：+$${def.cashReward}，+${def.repReward} 声望` +
-        (def.freeVoucherReward ? `，赠 ${def.freeVoucherReward} 张免费评级券！` : '！')
+        (def.freeVoucherReward ? `，赠 ${def.freeVoucherReward} 张免费评级券！` : '！'),
+      'success'
     );
   };
 
   const buyUpgrade = (cost: number, updater: (u: GameState['upgrades']) => GameState['upgrades'], label: string) => {
     if (state.cash < cost) {
-      showToast(`资金不足！需要 $${cost}`);
+      packSfx.playUiError();
+      showToast(`资金不足！需要 $${cost}`, 'warning');
       return;
     }
+    packSfx.playUiConfirm();
     setState((prev) => ({
       ...prev,
       cash: Math.round((prev.cash - cost) * 100) / 100,
       upgrades: updater(prev.upgrades),
     }));
-    showToast(`升级成功：${label}！`);
+    showToast(`升级成功：${label}！`, 'success');
   };
 
   const handleExportSave = () => {
+    packSfx.playUiConfirm();
     const json = exportGameStateJson(state);
     const blob = new Blob([json], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -500,143 +626,277 @@ export default function App() {
     a.download = `emerald-tcg-save-day${state.day}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    showToast(`已导出 Day ${state.day} 存档备份！`);
+    showToast(`已导出 Day ${state.day} 存档备份！`, 'success');
   };
 
   const handleImportSave = (rawJson: string) => {
     const res = importGameStateJson(rawJson);
     if (!res.ok) {
-      showToast(`导入失败：${res.error}`);
+      packSfx.playUiError();
+      showToast(`导入失败：${res.error}`, 'warning');
       return;
     }
+    packSfx.playUiConfirm();
     setState(res.state);
-    showToast(`成功恢复存档（Day ${res.state.day} · 资金 $${res.state.cash.toFixed(2)}）！`);
+    showToast(`成功恢复存档（Day ${res.state.day} · 资金 $${res.state.cash.toFixed(2)}）！`, 'success');
   };
 
   const handleResetSave = () => {
-    if (window.confirm('确定清空当前存档并重新从 Day 1 ($220) 开始吗？')) {
-      setState(createInitialState());
-      showToast('已重置存档！');
-    }
+    packSfx.playUiTick();
+    setShowResetConfirm(true);
   };
+
+  const handleConfirmReset = () => {
+    setShowResetConfirm(false);
+    setState(createInitialState());
+    showToast('已重置存档，欢迎回到 Day 1！', 'info');
+  };
+
+  const hasBlockingOverlay = Boolean(
+    inspectTarget ||
+      showHudSettings ||
+      showResetConfirm ||
+      state.pendingOpening ||
+      state.pendingGradingReveals.length > 0
+  );
+
+  const prompts = useGameInput({
+    onPrevTab: () => {
+      const idx = TAB_ORDER.indexOf(tab);
+      switchTab(TAB_ORDER[(idx - 1 + TAB_ORDER.length) % TAB_ORDER.length]);
+    },
+    onNextTab: () => {
+      const idx = TAB_ORDER.indexOf(tab);
+      switchTab(TAB_ORDER[(idx + 1) % TAB_ORDER.length]);
+    },
+    onSelectTabIndex: (index) => {
+      const target = TAB_ORDER[index];
+      if (target) switchTab(target);
+    },
+    onBack: () => {
+      if (inspectTarget) {
+        packSfx.playUiBack();
+        setInspectTarget(null);
+      } else if (showResetConfirm) {
+        packSfx.playUiBack();
+        setShowResetConfirm(false);
+      } else if (showHudSettings) {
+        packSfx.playUiBack();
+        setShowHudSettings(false);
+      } else if (state.pendingGradingReveals.length > 0 && !state.pendingOpening) {
+        packSfx.playUiBack();
+        setState((prev) => ({ ...prev, pendingGradingReveals: [] }));
+      }
+    },
+    onToggleSettings: () => {
+      setShowHudSettings((prev) => {
+        if (prev) packSfx.playUiBack();
+        else packSfx.playUiTick();
+        return !prev;
+      });
+    },
+    onToggleMute: toggleMute,
+    onAdvanceDay: handleAdvanceDay,
+    hasBlockingOverlay,
+  });
 
   const showOnboarding = state.day === 1 && state.totalPacksOpened === 0;
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 pb-16">
-      {/* Top Sticky Header */}
-      <header className="sticky top-0 z-30 border-b border-slate-800/90 bg-slate-950/90 backdrop-blur-md">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3">
+    <div className={`min-h-screen bg-slate-950 text-slate-100 ${settings.showPromptBar ? 'pb-16 sm:pb-24' : 'pb-16'}`}>
+      {/* Top Sticky Console-Grade HUD Header */}
+      <header className="hud-safe-top sticky top-0 z-30 border-b border-slate-800/90 bg-slate-950/92 backdrop-blur-md">
+        <div className="hud-safe-x mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 py-2.5">
+          {/* Brand + Shop Level & Rep Gauge */}
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-400 to-teal-600 text-slate-950 font-black shadow-lg shadow-emerald-500/20">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-400 to-teal-500 text-base font-black text-slate-950 shadow-lg shadow-emerald-500/25 ring-1 ring-emerald-200/40">
               EM
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-sm sm:text-base font-black tracking-tight text-white">
-                  宝可梦绿宝石 TCG 抽卡经营模拟器
+                  宝可梦绿宝石 TCG 卡店
                 </h1>
-                <span className="hidden sm:inline-block rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-300 border border-emerald-500/30">
+                <span className="inline-flex items-center rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-0.5 font-mono text-xs font-black text-emerald-300">
                   Day {state.day}
                 </span>
               </div>
-              <div className="flex items-center gap-2 text-[11px] text-slate-400">
-                <span className="text-amber-300 font-semibold">
-                  Lv.{shopLv} {SHOP_TITLES[shopLv - 1]}
+              <div className="mt-0.5 flex flex-wrap items-center gap-2.5 text-xs text-slate-300">
+                <span className="font-bold text-amber-300">
+                  ★ Lv.{shopLv} {SHOP_TITLES[shopLv - 1]}
                 </span>
-                <span>·</span>
-                <span>
-                  声望 {state.repXp}/{nextLvXp}
+                <div
+                  className="flex items-center gap-1.5"
+                  title={`声望进度：${state.repXp} / ${nextLvXp}`}
+                >
+                  <div className="h-2 w-16 overflow-hidden rounded-full bg-slate-800 ring-1 ring-slate-700">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-amber-400 to-emerald-400 transition-all duration-200"
+                      style={{ width: `${repProgressPct}%` }}
+                    />
+                  </div>
+                  <span className="font-mono text-xs text-slate-400">
+                    {state.repXp}/{nextLvXp}
+                  </span>
+                </div>
+                <span className="hidden sm:inline text-slate-500">·</span>
+                <span className="hidden sm:inline font-mono text-xs text-slate-300">
+                  图鉴 <strong className="text-emerald-300">{state.discoveredDex.length}</strong>/386
                 </span>
-                <span>·</span>
-                <span>图鉴 {state.discoveredDex.length}/386</span>
               </div>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            <div className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-950/40 px-3.5 py-1.5">
-              <Coins className="h-4 w-4 text-amber-300" />
-              <span className="font-mono text-base font-black text-emerald-300">
+          {/* Critical HUD Metrics + Primary CTA + Quick Accessibility Buttons */}
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Cash Gauge with Floating Delta Numbers */}
+            <div className="relative flex min-h-[44px] items-center gap-2 rounded-xl border border-emerald-400/40 bg-emerald-950/50 px-3.5 py-1.5 shadow-inner">
+              <Coins className="h-4 w-4 text-amber-300 shrink-0" />
+              <span className="hud-text-shadow font-mono text-lg font-black tracking-tight text-emerald-200">
                 ${state.cash.toFixed(2)}
               </span>
+              {cashPops.map((p) => (
+                <span
+                  key={p.id}
+                  aria-hidden="true"
+                  className={`animate-delta-float hud-text-shadow pointer-events-none absolute -top-4 right-2 font-mono text-xs font-black ${
+                    p.delta >= 0 ? 'text-emerald-300' : 'text-amber-300'
+                  }`}
+                >
+                  {p.delta >= 0 ? `▲ +$${p.delta.toFixed(2)}` : `▼ -$${Math.abs(p.delta).toFixed(2)}`}
+                </span>
+              ))}
             </div>
 
             <button
+              type="button"
               onClick={handleAdvanceDay}
-              className="flex cursor-pointer items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 px-4 py-2 text-xs sm:text-sm font-black text-slate-950 shadow-lg shadow-emerald-500/20 hover:brightness-110 active:scale-95 transition"
+              className="flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-400 to-teal-300 px-4 py-2 text-sm font-black text-slate-950 shadow-lg shadow-emerald-500/20 hover:brightness-110 active:scale-[0.98] transition"
             >
               <Play className="h-4 w-4 fill-current" />
-              开店营业 · 推进 Day {state.day + 1}
+              <span>开店营业 · Day {state.day + 1}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleMute}
+              aria-label={settings.sfxMuted ? '开启音效' : '静音音效'}
+              title={settings.sfxMuted ? '音效已静音 (按 M 开启)' : '音效已开启 (按 M 静音)'}
+              className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-xl border border-slate-700 bg-slate-900 text-slate-200 hover:border-emerald-400/60 hover:text-emerald-300 transition"
+            >
+              {settings.sfxMuted ? <VolumeX className="h-4 w-4 text-slate-400" /> : <Volume2 className="h-4 w-4 text-emerald-300" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                packSfx.playUiTick();
+                setShowHudSettings(true);
+              }}
+              aria-label="打开 HUD 与无障碍设置"
+              title="HUD 缩放 / 安全区 / 色盲辅助 / 消息日志 (按 O)"
+              className="relative flex h-11 w-11 cursor-pointer items-center justify-center rounded-xl border border-slate-700 bg-slate-900 text-slate-200 hover:border-emerald-400/60 hover:text-emerald-300 transition"
+            >
+              <SlidersHorizontal className="h-4 w-4" />
+              {noticeHistory.length > 0 && (
+                <span className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full bg-emerald-400 ring-2 ring-slate-950" />
+              )}
             </button>
           </div>
         </div>
 
-        {/* Live Market Trend Ticker */}
-        <div className="border-t border-slate-800/70 bg-slate-900/70">
-          <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-4 py-1.5 text-xs">
+        {/* Live Market Trend Ticker (Compact & High-Contrast) */}
+        <div className="border-t border-slate-800/80 bg-slate-900/75">
+          <div className="hud-safe-x mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 py-1.5 text-xs">
             <div className="flex items-center gap-2">
-              <TrendingUp className="h-3.5 w-3.5 text-amber-400 shrink-0" />
-              <span className="font-bold text-amber-300">行情风向 (至 Day {state.activeEvent.endDay})：</span>
-              <span className="text-slate-200">{state.activeEvent.title} — {state.activeEvent.description}</span>
+              <TrendingUp className="h-4 w-4 text-amber-400 shrink-0" />
+              <span className="font-black text-amber-300">
+                ◆ 行情风向 (至 Day {state.activeEvent.endDay})：
+              </span>
+              <span className="font-medium text-slate-100">
+                {state.activeEvent.title} — {state.activeEvent.description}
+              </span>
             </div>
             {state.upgrades.marketForecast && (
-              <span className="text-[11px] text-sky-300">
-                📰 下期早报预告：{state.nextEvent.title}
+              <span className="font-bold text-sky-300">
+                ● 下期预告：{state.nextEvent.title}
               </span>
             )}
           </div>
         </div>
 
-        {/* Nav Tabs */}
-        <nav className="mx-auto flex max-w-7xl gap-1 overflow-x-auto px-4 pt-2">
+        {/* Nintendo Switch-Style Main Nav Tabs (44px+ touch targets, keyboard/bumper hints) */}
+        <nav
+          role="tablist"
+          aria-label="主功能分区"
+          className="hud-safe-x mx-auto flex max-w-7xl items-center gap-1.5 overflow-x-auto py-2"
+        >
           {(
             [
-              ['packs', '进货 & 拆包室', Package],
-              ['shop', `货架与展柜 (${state.shelf.length}/${shelfCap})`, Store],
-              ['inventory', `卡册库存 (${state.inventory.length})`, Layers],
-              ['grading', `评级中心 (${state.gradingQueue.length})`, ShieldCheck],
-              ['dex', `386 图鉴 & 成就`, BookOpen],
-              ['upgrades', '店铺升级', Award],
+              ['packs', '拆包进货', Package, 1],
+              ['shop', `货架展柜 ${state.shelf.length}/${shelfCap}`, Store, 2],
+              ['inventory', `卡册库存 ${state.inventory.length}`, Layers, 3],
+              ['grading', `评级中心 ${state.gradingQueue.length}`, ShieldCheck, 4],
+              ['dex', '386 图鉴', BookOpen, 5],
+              ['upgrades', '店铺升级', Award, 6],
             ] as const
-          ).map(([key, label, Icon]) => (
-            <button
-              key={key}
-              onClick={() => setTab(key)}
-              className={`relative flex shrink-0 cursor-pointer items-center gap-1.5 rounded-t-xl px-3.5 py-2 text-xs font-bold transition ${
-                tab === key
-                  ? 'bg-slate-900 text-emerald-300 border-t border-x border-slate-700'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <Icon className="h-3.5 w-3.5" />
-              {label}
-              {key === 'dex' && claimableAchievements.length > 0 && (
-                <span className="ml-1 rounded-full bg-amber-400 px-1.5 py-0.2 text-[10px] font-black text-slate-950">
-                  {claimableAchievements.length}
-                </span>
-              )}
-              {key === 'shop' && state.pendingVipOffer && (
-                <span className="ml-1 h-2 w-2 rounded-full bg-rose-500 animate-ping" />
-              )}
-            </button>
-          ))}
+          ).map(([key, label, Icon, num]) => {
+            const active = tab === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => switchTab(key)}
+                className={`relative flex min-h-[42px] shrink-0 cursor-pointer items-center gap-2 rounded-xl px-3.5 py-2 text-xs sm:text-sm font-black transition ${
+                  active
+                    ? 'bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/25'
+                    : 'bg-slate-900/80 text-slate-300 border border-slate-800 hover:border-slate-600 hover:text-white'
+                }`}
+              >
+                {prompts.device === 'desktop' && (
+                  <span
+                    aria-hidden="true"
+                    className={`hidden lg:inline-flex h-5 w-5 items-center justify-center rounded-md font-mono text-[11px] font-black ${
+                      active ? 'bg-slate-950/20 text-slate-950' : 'bg-slate-800 text-slate-400'
+                    }`}
+                  >
+                    {num}
+                  </span>
+                )}
+                <Icon className="h-4 w-4 shrink-0" />
+                <span>{label}</span>
+                {key === 'dex' && claimableAchievements.length > 0 && (
+                  <span className="inline-flex items-center rounded-full bg-amber-300 px-2 py-0.5 text-xs font-black text-slate-950">
+                    ★{claimableAchievements.length}
+                  </span>
+                )}
+                {key === 'shop' && state.pendingVipOffer && (
+                  <span className="inline-flex items-center rounded-full bg-rose-500 px-1.5 py-0.5 text-[11px] font-black text-white">
+                    ▲VIP
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </nav>
       </header>
 
-      {/* Toast Notification */}
-      {toast && (
-        <div className="fixed bottom-5 right-5 z-50 max-w-md rounded-xl border border-emerald-400/50 bg-slate-900/95 px-4 py-3 text-xs font-bold text-emerald-200 shadow-2xl backdrop-blur">
-          {toast}
-        </div>
-      )}
+      {/* Priority Notification Queue */}
+      <NotificationStack
+        items={notices}
+        onDismiss={dismissNotice}
+        hasBottomBar={settings.showPromptBar && prompts.device === 'desktop'}
+      />
 
-      {/* Main Content */}
-      <main className="mx-auto max-w-7xl px-4 pt-6">
+      {/* Main Content (Safe-zone aligned) */}
+      <main className="hud-safe-x mx-auto max-w-7xl pt-5">
         {showOnboarding && (
-          <div className="mb-5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/35 bg-emerald-950/30 px-4 py-2.5 text-xs text-emerald-200">
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-400/40 bg-emerald-950/35 px-4 py-3 text-sm text-emerald-100">
             <span>
-              <strong>新手开店 3 步指南：</strong>① 在下方购入 <code className="text-amber-300">EM1 散包或整盒</code> 体验 3D 撕包与搓边 → ② 去【货架与展柜】一键上架高价卡 → ③ 点击右上角「开店营业」赚取第一桶金！
+              <strong className="text-emerald-300">◆ 新手开店 3 步指南：</strong>① 在下方购入{' '}
+              <code className="rounded bg-slate-900 px-1.5 py-0.5 text-amber-300">EM1 散包或整盒</code> 体验 3D 撕包与搓边 → ② 去【货架展柜】一键上架高价卡 → ③ 点击右上角「开店营业」赚取第一桶金！
             </span>
           </div>
         )}
@@ -665,7 +925,10 @@ export default function App() {
             cardByUid={cardByUid}
             onInspect3D={setInspectTarget}
             onAcceptVipOffer={handleAcceptVipOffer}
-            onDeclineVipOffer={() => setState((prev) => ({ ...prev, pendingVipOffer: null }))}
+            onDeclineVipOffer={() => {
+              packSfx.playUiBack();
+              setState((prev) => ({ ...prev, pendingVipOffer: null }));
+            }}
             onQuickListTopCards={handleQuickListTopCards}
             onSmartPriceAll={handleSmartPriceAll}
             onUpdateShelfPrice={handleUpdateShelfPrice}
@@ -721,6 +984,48 @@ export default function App() {
         )}
       </main>
 
+      {/* Dynamic Input Prompt Bar (Adapts to Keyboard / Switch / Xbox / PS / Touch) */}
+      {settings.showPromptBar && (
+        <ConsolePromptBar
+          prompts={prompts}
+          hasOverlay={hasBlockingOverlay}
+          onOpenSettings={() => {
+            packSfx.playUiTick();
+            setShowHudSettings(true);
+          }}
+          onAdvanceDay={handleAdvanceDay}
+          nextDay={state.day + 1}
+        />
+      )}
+
+      {/* HUD & Accessibility Options Modal */}
+      {showHudSettings && (
+        <HudSettingsModal
+          settings={settings}
+          history={noticeHistory}
+          prompts={prompts}
+          onUpdate={updateSettings}
+          onToggleMute={toggleMute}
+          onClose={() => {
+            packSfx.playUiBack();
+            setShowHudSettings(false);
+          }}
+        />
+      )}
+
+      {/* Hold-to-Confirm Safe Save Reset Dialog */}
+      {showResetConfirm && (
+        <ConfirmResetModal
+          day={state.day}
+          cash={state.cash}
+          onConfirm={handleConfirmReset}
+          onCancel={() => {
+            packSfx.playUiBack();
+            setShowResetConfirm(false);
+          }}
+        />
+      )}
+
       {/* Morning Grading Parcel Unboxing Ceremony Modal */}
       {state.pendingGradingReveals.length > 0 && !state.pendingOpening && (
         <GradingRevealModal
@@ -733,7 +1038,10 @@ export default function App() {
               grade: owned.grade,
             })
           }
-          onClose={() => setState((prev) => ({ ...prev, pendingGradingReveals: [] }))}
+          onClose={() => {
+            packSfx.playUiBack();
+            setState((prev) => ({ ...prev, pendingGradingReveals: [] }));
+          }}
         />
       )}
 
@@ -741,7 +1049,7 @@ export default function App() {
       {state.pendingOpening && (
         <Suspense
           fallback={
-            <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/90 text-xs font-bold tracking-widest text-emerald-300 backdrop-blur">
+            <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/90 text-sm font-bold tracking-widest text-emerald-300 backdrop-blur">
               正在准备 3D 铝箔拆包台...
             </div>
           }
@@ -767,7 +1075,7 @@ export default function App() {
       {inspectTarget && (
         <Suspense
           fallback={
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/90 text-xs font-bold tracking-widest text-amber-300 backdrop-blur">
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/90 text-sm font-bold tracking-widest text-amber-300 backdrop-blur">
               正在加载 360° 全息鉴赏室...
             </div>
           }
@@ -776,7 +1084,10 @@ export default function App() {
             card={inspectTarget.card}
             finish={inspectTarget.finish}
             grade={inspectTarget.grade}
-            onClose={() => setInspectTarget(null)}
+            onClose={() => {
+              packSfx.playUiBack();
+              setInspectTarget(null);
+            }}
           />
         </Suspense>
       )}

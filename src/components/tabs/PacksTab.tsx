@@ -99,10 +99,11 @@ export const PacksTab: React.FC<Props> = ({
                     )}
                   </div>
                   <button
+                    type="button"
                     onClick={() => onInspect3D({ card: tpl })}
-                    className="mt-2.5 flex cursor-pointer items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-[11px] font-black text-neutral-950 hover:bg-amber-200 transition"
+                    className="mt-2.5 flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-xl bg-white px-3.5 py-2 text-xs font-black text-neutral-950 hover:bg-amber-200 transition"
                   >
-                    <Eye className="h-3.5 w-3.5" />
+                    <Eye className="h-4 w-4" />
                     3D 全息把玩
                   </button>
                 </div>
@@ -248,24 +249,26 @@ export const PacksTab: React.FC<Props> = ({
                     <div className="space-y-2">
                       <div className="grid grid-cols-2 gap-2">
                         <button
+                          type="button"
                           onClick={() => onBuyLoosePack(def.id)}
                           disabled={state.cash < def.packPrice}
-                          className="cursor-pointer rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-center transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
+                          className="min-h-[52px] cursor-pointer rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-center transition hover:border-emerald-400/60 hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
                         >
-                          <div className="text-[11px] font-bold text-slate-200">
+                          <div className="text-xs font-bold text-slate-200">
                             散包 ({def.cardsPerPack}张)
                           </div>
-                          <div className="font-mono text-sm font-black text-emerald-400">
+                          <div className="font-mono text-sm font-black text-emerald-300">
                             ${def.packPrice.toFixed(2)}
                           </div>
                         </button>
 
                         <button
+                          type="button"
                           onClick={() => onBuyBox(def.id)}
                           disabled={state.cash < boxFinalPrice}
-                          className="cursor-pointer rounded-xl bg-emerald-500 px-3 py-2 text-center text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-40"
+                          className="min-h-[52px] cursor-pointer rounded-xl bg-emerald-500 px-3 py-2 text-center text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-40"
                         >
-                          <div className="text-[11px] font-black">
+                          <div className="text-xs font-black">
                             整盒即拆 ({def.packsPerBox}包)
                           </div>
                           <div className="font-mono text-sm font-black">
@@ -274,11 +277,12 @@ export const PacksTab: React.FC<Props> = ({
                         </button>
                       </div>
                       <button
+                        type="button"
                         onClick={() => onBuySealedBox(def.id)}
                         disabled={state.cash < boxFinalPrice}
-                        className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-sky-500/35 bg-sky-500/10 py-1.5 text-[11px] font-bold text-sky-300 hover:bg-sky-500/20 disabled:cursor-not-allowed disabled:opacity-40"
+                        className="flex min-h-[42px] w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-sky-500/40 bg-sky-500/10 py-2 text-xs font-bold text-sky-200 hover:bg-sky-500/20 disabled:cursor-not-allowed disabled:opacity-40 transition"
                       >
-                        <Archive className="h-3.5 w-3.5" />
+                        <Archive className="h-4 w-4" />
                         购入未拆整盒封存入库 (${boxFinalPrice.toFixed(2)} · 囤货待涨)
                       </button>
                     </div>
