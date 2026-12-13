@@ -252,12 +252,31 @@ const EDGE_FRAGMENT =
   SHARED_GLSL +
   `
 uniform float uCraftMode;
+uniform float uFinishMode;
 void main() {
-  // Paper-thin metallic or crisp cardstock card edge depending on rarity!
-  vec3 edgeBase = uCraftMode < 0.5
-    ? vec3(0.84, 0.86, 0.88)
-    : (uCraftMode > 7.5 ? vec3(0.92, 0.74, 0.26) : mix(vec3(0.68, 0.72, 0.78), spectrum(wave(vUv)), 0.55 + uFoil * 0.25));
-  gl_FragColor = vec4(edgeBase * 0.9 + 0.08, 1.0);
+  // Collector-grade edge differentiation (gray matte vs silver vs pink ACE vs purple MasterBall vs RGB SAR vs Gold UR!)
+  float w = wave(vUv);
+  vec3 edgeCol = vec3(0.76, 0.78, 0.80); // C/U plain matte cardstock edge
+  if (uFinishMode > 2.5) {
+    edgeCol = mix(vec3(0.86, 0.34, 1.0), vec3(1.0, 0.86, 0.35), w); // Master Ball purple-gold edge
+  } else if (uCraftMode > 7.5) {
+    edgeCol = mix(vec3(0.92, 0.68, 0.14), vec3(1.0, 0.96, 0.68), w); // UR molten gold edge
+  } else if (uCraftMode > 6.5) {
+    edgeCol = spectrum(w * 1.15 + vUv.y * 0.6); // SAR RGB rainbow edge
+  } else if (uCraftMode > 5.5) {
+    edgeCol = mix(vec3(0.68, 0.94, 1.0), vec3(0.96, 0.70, 1.0), w); // S/SSR icy shiny edge
+  } else if (uCraftMode > 4.5) {
+    edgeCol = mix(vec3(0.66, 0.48, 0.98), vec3(0.68, 0.88, 1.0), w); // SR violet-silver edge
+  } else if (uCraftMode > 3.5) {
+    edgeCol = mix(vec3(0.32, 0.92, 0.78), vec3(0.85, 0.98, 0.95), w); // AR emerald-pearl edge
+  } else if (uCraftMode > 2.5) {
+    edgeCol = mix(vec3(1.0, 0.16, 0.58), vec3(1.0, 0.72, 0.9), w); // ACE hot-pink edge
+  } else if (uCraftMode > 1.5) {
+    edgeCol = mix(vec3(0.75, 0.84, 1.0), vec3(0.98, 0.99, 1.0), w); // RR bright silver-indigo edge
+  } else if (uCraftMode > 0.5 || uFinishMode > 0.5) {
+    edgeCol = mix(vec3(0.78, 0.82, 0.88), vec3(0.94, 0.97, 1.0), w); // R / Pokeball / Mirror silver edge
+  }
+  gl_FragColor = vec4(edgeCol * 0.92 + 0.06, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }
@@ -267,13 +286,81 @@ const BACK_FRAGMENT =
   SHARED_GLSL +
   `
 uniform sampler2D tBack;
+uniform float uCraftMode;
+uniform float uFinishMode;
 void main() {
   vec2 uv = vUv;
   vec3 art = texture2D(tBack, uv).rgb;
-  // Authentic satin paper-stock sheen on official blue card back
-  float softDiff = 0.94 + 0.08 * clamp(dot(normalize(uView), vec3(0.0, 0.25, 1.0)), 0.0, 1.0);
-  float sweep = pow(max(0.0, sin((uv.x * 0.78 - uv.y * 0.42 + uView.x * 1.9 + uView.y * 1.1) * 6.283)), 12.0);
-  vec3 col = art * softDiff + vec3(0.10, 0.14, 0.20) * sweep;
+  vec3 col = art;
+
+  float w = wave(uv);
+  float sweep = pow(max(0.0, sin((uv.x * 0.78 - uv.y * 0.42 + uView.x * 1.9 + uView.y * 1.1) * 6.283)), 10.0);
+  float relief = reliefEngraving(uv);
+  vec2 edgeD = abs(uv - 0.5);
+  float borderMask = smoothstep(0.415, 0.475, max(edgeD.x, edgeD.y));
+  float outerRim = smoothstep(0.455, 0.492, max(edgeD.x, edgeD.y));
+
+  // --- 1. Rarity-Differentiated Card Back Craftsmanship ---
+  if (uCraftMode < 0.5 && uFinishMode < 0.5) {
+    // C / U Normal: pure matte paper stock back, ZERO holo rim!
+    float pg = (noise(uv * 160.0) - 0.5) * 0.022;
+    float sd = 0.94 + 0.07 * clamp(dot(normalize(uView), vec3(0.0, 0.25, 1.0)), 0.0, 1.0);
+    col = art * sd + vec3(pg);
+  } else if (uCraftMode < 1.5) {
+    // R: subtle silver-blue border sheen
+    col += vec3(0.62, 0.82, 1.0) * (borderMask * 0.22 + sweep * 0.14);
+  } else if (uCraftMode < 2.5) {
+    // RR (ex): bright silver-indigo metallic border & subtle diagonal star gloss
+    vec3 rimCol = mix(vec3(0.72, 0.82, 1.0), vec3(1.0), w);
+    col += rimCol * (borderMask * 0.42 + outerRim * 0.35 + sweep * 0.18) * max(uFoil, 0.65);
+  } else if (uCraftMode < 3.5) {
+    // ACE SPEC: unmistakable glowing hot-pink magenta border on back!
+    vec3 pink = mix(vec3(1.0, 0.15, 0.58), vec3(1.0, 0.68, 0.92), w);
+    col = mix(col, overlay(col, pink), borderMask * 0.55);
+    col += pink * (borderMask * 0.58 + outerRim * 0.45 + sweep * 0.22);
+  } else if (uCraftMode < 4.5) {
+    // AR: luminous emerald-pearl flat holo rim
+    vec3 pearl = mix(vec3(0.28, 0.92, 0.78), spectrum(w), 0.45);
+    col += pearl * (borderMask * 0.46 + outerRim * 0.32 + sweep * 0.20);
+  } else if (uCraftMode < 5.5) {
+    // SR: full-back concentric embossed relief + violet-silver metallic rim
+    vec3 srRim = mix(vec3(0.68, 0.42, 1.0), spectrum(w), 0.45);
+    col = mix(col, overlay(col, srRim), (0.12 + relief * 0.12) * max(uFoil, 0.65));
+    col += srRim * (borderMask * 0.52 + outerRim * 0.4 + sweep * (0.16 + relief * 0.16));
+  } else if (uCraftMode < 6.5) {
+    // S / SSR: icy silver-cyan crystal embossed back + starburst rim
+    vec3 icy = mix(vec3(0.70, 0.95, 1.0), vec3(0.96, 0.72, 1.0), w);
+    col = mix(col, overlay(col, icy), (0.14 + relief * 0.12) * max(uFoil, 0.7));
+    col += icy * (borderMask * 0.56 + outerRim * 0.42 + sweep * 0.22);
+    col += vec3(0.9, 0.97, 1.0) * star(uv) * 0.45;
+  } else if (uCraftMode < 7.5) {
+    // SAR: ICONIC RGB RAINBOW PRISM RIM + embossed relief + diamond glitter!
+    vec3 rgb = spectrum(w * 1.1 + uv.y * 0.55 + uv.x * 0.35);
+    col = mix(col, overlay(col, rgb), (0.16 + relief * 0.14) * max(uFoil, 0.75));
+    col += rgb * (borderMask * 0.68 + outerRim * 0.58 + sweep * (0.22 + relief * 0.20));
+    col += vec3(0.86, 0.94, 1.0) * star(uv) * 0.55;
+  } else {
+    // UR: ICONIC MOLTEN GOLD BORDER + gold-embossed back relief + gold sparkles!
+    vec3 gold = mix(vec3(0.95, 0.68, 0.14), vec3(1.0, 0.97, 0.72), w);
+    col = mix(col, overlay(col, gold), (0.20 + relief * 0.16) * max(uFoil, 0.8));
+    col += gold * (borderMask * 0.78 + outerRim * 0.68 + sweep * (0.28 + relief * 0.24));
+    col += vec3(1.0, 0.90, 0.50) * star(uv) * 0.60;
+  }
+
+  // --- 2. Transverse Ball Watermark Craftsmanship on Back ---
+  if (uFinishMode > 1.5 && uFinishMode < 2.5) {
+    vec2 wm = ballWatermark(uv, false);
+    float lm = 0.35 + 0.65 * pow(max(0.0, sin((uv.x * 0.9 + uv.y * 0.4 + uView.x * 2.1) * 6.283)), 2.0);
+    col += vec3(0.92, 0.96, 1.0) * (wm.x * lm * 0.38 + outerRim * 0.32);
+  } else if (uFinishMode > 2.5) {
+    vec2 wm = ballWatermark(uv, true);
+    float lm = 0.45 + 0.55 * pow(max(0.0, sin((uv.x * 0.85 - uv.y * 0.45 + uView.x * 2.2) * 6.283)), 2.0);
+    vec3 mbPurple = mix(vec3(0.86, 0.36, 1.0), spectrum(w + 0.3), 0.45);
+    col += mbPurple * (wm.x * lm * 0.48 + borderMask * 0.58 + outerRim * 0.52);
+    col += vec3(1.0, 0.88, 0.35) * wm.y * 0.68;
+    col += vec3(0.96, 0.74, 1.0) * star(uv) * 0.50;
+  }
+
   gl_FragColor = vec4(pow(max(col, vec3(0.0)), vec3(2.2)), 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>

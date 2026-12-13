@@ -108,6 +108,30 @@ class PackAudioEngine {
     src.start(now);
   }
 
+  /** Subtle crisp paper slide tick played while slowly fanning out the face-down deck */
+  playFanRiffle(spread: number) {
+    const ctx = this.ensure();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const dur = 0.032;
+    const buf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * dur), ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < data.length; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (data.length * 0.3));
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1200 + spread * 1600, now);
+    bp.Q.setValueAtTime(1.8, now);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.075, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    src.connect(bp).connect(g).connect(ctx.destination);
+    src.start(now);
+  }
+
   /** Rich chord chime when revealing AR / SR / SAR / UR / Master Ball */
   playRarityReveal(tier: 'mid' | 'high' | 'jackpot') {
     const ctx = this.ensure();

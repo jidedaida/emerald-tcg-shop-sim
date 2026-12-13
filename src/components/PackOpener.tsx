@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Zap, Eye, Coins, Check, Volume2, VolumeX, RotateCw } from 'lucide-react';
+import { Zap, Eye, Coins, Check, Volume2, VolumeX, RotateCw, FastForward, Hand, Sparkles } from 'lucide-react';
 import type { MarketEvent, OwnedCard, Rarity, SetId } from '../types';
 import { CATALOG, SET_DEFINITIONS, tcgdexImg } from '../data/catalog';
 import {
@@ -9,7 +9,7 @@ import {
   RARITY_ORDER,
 } from '../engine/economy';
 import { packSfx } from '../utils/sfx';
-import { CardBack } from './CardBack';
+import { CardBack, getBackCraftStyle } from './CardBack';
 import { CardTile } from './CardTile';
 import { ThreeBoosterPack } from './ThreeBoosterPack';
 
@@ -38,7 +38,7 @@ function getEdgePeekStyle(rarity: Rarity, isMasterBall: boolean): { bar: string;
       bar: 'from-amber-200 via-yellow-400 to-amber-500',
       glow: 'shadow-[0_0_24px_rgba(251,191,36,0.95)]',
       aura: 'ring-2 ring-amber-300 shadow-[0_0_32px_rgba(251,191,36,0.75)]',
-      hint: '✨ 背面边缘透出耀眼黑金 UR 秘稀光辉！',
+      hint: '✨ 卡背边缘透出耀眼纯金 UR 浮雕边！',
     };
   }
   if (rarity === 'SAR') {
@@ -46,7 +46,7 @@ function getEdgePeekStyle(rarity: Rarity, isMasterBall: boolean): { bar: string;
       bar: 'from-pink-500 via-amber-300 via-emerald-300 to-cyan-400',
       glow: 'shadow-[0_0_24px_rgba(244,114,182,0.9)]',
       aura: 'ring-2 ring-pink-400 shadow-[0_0_32px_rgba(244,114,182,0.7)]',
-      hint: '🌈 背面边缘闪现彩虹碎钻 SAR 殿堂边框！',
+      hint: '🌈 卡背闪现 RGB 彩虹流光 SAR 殿堂边框！',
     };
   }
   if (rarity === 'SSR' || rarity === 'SR') {
@@ -54,7 +54,7 @@ function getEdgePeekStyle(rarity: Rarity, isMasterBall: boolean): { bar: string;
       bar: 'from-purple-500 via-fuchsia-400 to-indigo-400',
       glow: 'shadow-[0_0_18px_rgba(192,132,252,0.85)]',
       aura: 'ring-2 ring-purple-400 shadow-[0_0_24px_rgba(192,132,252,0.65)]',
-      hint: '⚡ 背面边缘出现全图浮雕 SR 紫光！',
+      hint: '⚡ 卡背出现紫银浮雕 SR 工艺边！',
     };
   }
   if (isMasterBall) {
@@ -62,7 +62,7 @@ function getEdgePeekStyle(rarity: Rarity, isMasterBall: boolean): { bar: string;
       bar: 'from-fuchsia-500 via-purple-400 to-pink-400',
       glow: 'shadow-[0_0_20px_rgba(217,70,239,0.9)]',
       aura: 'ring-2 ring-fuchsia-400 shadow-[0_0_26px_rgba(217,70,239,0.7)]',
-      hint: '🟣 背面透出紫色大师球全息闪光！',
+      hint: '🟣 卡背透出紫金大师球全息暗纹！',
     };
   }
   if (rarity === 'AR' || rarity === 'S') {
@@ -70,7 +70,7 @@ function getEdgePeekStyle(rarity: Rarity, isMasterBall: boolean): { bar: string;
       bar: 'from-teal-300 via-emerald-400 to-cyan-300',
       glow: 'shadow-[0_0_16px_rgba(45,212,191,0.8)]',
       aura: 'ring-2 ring-teal-300 shadow-[0_0_20px_rgba(45,212,191,0.55)]',
-      hint: '🎨 背面隐约可见无框全图插画边！',
+      hint: '🎨 卡背隐约可见翡翠珠光插画边！',
     };
   }
   if (rarity === 'ACE') {
@@ -78,7 +78,7 @@ function getEdgePeekStyle(rarity: Rarity, isMasterBall: boolean): { bar: string;
       bar: 'from-pink-500 via-rose-400 to-pink-600',
       glow: 'shadow-[0_0_18px_rgba(236,72,153,0.85)]',
       aura: 'ring-2 ring-pink-500 shadow-[0_0_22px_rgba(236,72,153,0.65)]',
-      hint: '💗 背面露出标志性桃红色 ACE 边框！',
+      hint: '💗 卡背露出标志性桃红色 ACE 激光边框！',
     };
   }
   if (rarity === 'RR') {
@@ -86,7 +86,7 @@ function getEdgePeekStyle(rarity: Rarity, isMasterBall: boolean): { bar: string;
       bar: 'from-indigo-400 via-sky-300 to-indigo-500',
       glow: 'shadow-[0_0_14px_rgba(99,102,241,0.75)]',
       aura: 'ring-2 ring-indigo-400 shadow-[0_0_18px_rgba(99,102,241,0.55)]',
-      hint: '💠 背面闪过银亮星光 ex 边！',
+      hint: '💠 卡背闪过亮银星光 ex 边！',
     };
   }
   return null;
@@ -119,12 +119,23 @@ export const PackOpener: React.FC<Props> = ({
   const isBox = packs.length > 1;
   const setDef = SET_DEFINITIONS.find((s) => s.id === setId)!;
 
-  const [stage, setStage] = useState<'sealed' | 'revealing' | 'summary'>(
+  // Stages:
+  // sealed   -> 3D high-poly pillow pouch tear
+  // fan_peek -> Face-down deck! Slowly splay/fan cards to inspect RGB/Gold/Pink/MasterBall edges (or Fast Open!)
+  // revealing -> Card-by-card face-down -> 3D flip -> swipe flick
+  // summary  -> Full pulls spotlight
+  const [stage, setStage] = useState<'sealed' | 'fan_peek' | 'revealing' | 'summary'>(
     isBox && fastMode ? 'summary' : 'sealed'
   );
   const [muted, setMuted] = useState(packSfx.muted);
 
-  // Card stack state: every card emerges FACE-DOWN first (isFlipped = false)!
+  // Fan-splay state (0 = tightly stacked face-down, 1 = fully fanned showing every back edge!)
+  const [fanSpread, setFanSpread] = useState(0.06);
+  const [hoveredFanIdx, setHoveredFanIdx] = useState<number | null>(null);
+  const fanDragRef = useRef<{ startX: number; startSpread: number } | null>(null);
+  const lastFanTickRef = useRef(0);
+
+  // Card stack reveal state
   const [cardIdx, setCardIdx] = useState(0);
   const [isFlipped, setIsFlipped] = useState(false);
   const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
@@ -137,15 +148,32 @@ export const PackOpener: React.FC<Props> = ({
   const allCards = useMemo(() => packs.flatMap((p) => p.cards), [packs]);
   const hasGodPack = useMemo(() => packs.some((p) => p.isGodPack), [packs]);
 
-  const singlePack = packs[0];
-  const currentCard = singlePack?.cards[cardIdx];
+  /**
+   * The deck shown in the "Slow Fan-Splay Edge Peek" & "Card-by-Card Flip" stages:
+   * - Single Pack: all 5 (or 10) cards of the pack, face-down!
+   * - Booster Box: the iconic 30-card hit-slot stack (the final/rare slot of every pack in the box,
+   *   just like holding a whole box's back-row stack in hand to hunt for RGB & Gold edges!).
+   */
+  const revealDeck = useMemo(() => {
+    if (!isBox) return packs[0]?.cards ?? [];
+    return packs.map((p) => {
+      // Pick the highest-rarity card in each pack for the box edge-peek stack (preserving pack order!)
+      return [...p.cards].sort((a, b) => {
+        const ra = RARITY_ORDER[CATALOG.byId[a.templateId].rarity] + (a.finish === 'masterball' ? 4 : 0);
+        const rb = RARITY_ORDER[CATALOG.byId[b.templateId].rarity] + (b.finish === 'masterball' ? 4 : 0);
+        return rb - ra;
+      })[0];
+    });
+  }, [isBox, packs]);
+
+  const currentCard = revealDeck[cardIdx];
   const currentTpl = currentCard ? CATALOG.byId[currentCard.templateId] : null;
   const currentPeek =
     currentCard && currentTpl
       ? getEdgePeekStyle(currentTpl.rarity, currentCard.finish === 'masterball')
       : null;
 
-  const nextCard = singlePack?.cards[cardIdx + 1];
+  const nextCard = revealDeck[cardIdx + 1];
   const nextTpl = nextCard ? CATALOG.byId[nextCard.templateId] : null;
   const nextPeek =
     nextCard && nextTpl
@@ -158,6 +186,14 @@ export const PackOpener: React.FC<Props> = ({
       return t && (t.rarity === 'SAR' || t.rarity === 'UR' || t.rarity === 'SSR');
     });
   }, [allCards]);
+
+  // Count edge-visible rare crafts in the fanned deck (only shown once player spreads > 45%!)
+  const fanRareCount = useMemo(() => {
+    return revealDeck.filter((c) => {
+      const t = CATALOG.byId[c.templateId];
+      return t && getBackCraftStyle(t.rarity, c.finish).isRareEdge;
+    }).length;
+  }, [revealDeck]);
 
   const hitParticles = useMemo(
     () => makeBurstParticles(24, ['#fde047', '#f472b6', '#22d3ee', '#c084fc', '#ffffff']),
@@ -195,6 +231,16 @@ export const PackOpener: React.FC<Props> = ({
     setMuted(!muted);
   };
 
+  const updateFanSpread = (next: number) => {
+    const clamped = Math.max(0, Math.min(1, next));
+    setFanSpread(clamped);
+    const step = Math.floor(clamped * 18);
+    if (step !== lastFanTickRef.current) {
+      lastFanTickRef.current = step;
+      packSfx.playFanRiffle(clamped);
+    }
+  };
+
   // Flip the current face-down card to reveal its face + trigger rarity celebration!
   const flipCurrentCard = useCallback(() => {
     if (isFlipped || !currentCard || !currentTpl) return;
@@ -223,7 +269,7 @@ export const PackOpener: React.FC<Props> = ({
   // Flick the revealed card off the stack -> next card arrives FACE-DOWN!
   const flickCurrentCard = useCallback(
     (dirX = -480, dirY = -110) => {
-      if (!singlePack || flyOut) return;
+      if (flyOut) return;
       if (!isFlipped) {
         flipCurrentCard();
         return;
@@ -236,15 +282,15 @@ export const PackOpener: React.FC<Props> = ({
 
       window.setTimeout(() => {
         setFlyOut(null);
-        if (cardIdx + 1 < singlePack.cards.length) {
+        if (cardIdx + 1 < revealDeck.length) {
           setCardIdx((i) => i + 1);
-          setIsFlipped(false); // Next card starts FACE-DOWN!
+          setIsFlipped(false);
         } else {
           setStage('summary');
         }
       }, 240);
     },
-    [singlePack, flyOut, isFlipped, flipCurrentCard, cardIdx]
+    [revealDeck.length, flyOut, isFlipped, flipCurrentCard, cardIdx]
   );
 
   // Keyboard shortcuts during revealing
@@ -270,7 +316,7 @@ export const PackOpener: React.FC<Props> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [stage, isFlipped, flipCurrentCard, flickCurrentCard]);
 
-  // Pointer drag/tap on the active top card
+  // Pointer drag/tap on the active top card in 'revealing'
   const onCardPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (flyOut) return;
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -300,7 +346,6 @@ export const PackOpener: React.FC<Props> = ({
     dragStartRef.current = null;
 
     if (!isFlipped) {
-      // Any tap or swipe on face-down card flips it cleanly face-up!
       flipCurrentCard();
       return;
     }
@@ -336,6 +381,11 @@ export const PackOpener: React.FC<Props> = ({
     (currentTpl.rarity === 'SAR' || currentTpl.rarity === 'UR' || currentTpl.rarity === 'SSR');
 
   const activeHint = !isFlipped ? currentPeek : nextPeek;
+
+  const hoveredFanCard = hoveredFanIdx !== null ? revealDeck[hoveredFanIdx] : null;
+  const hoveredFanCraft = hoveredFanCard
+    ? getBackCraftStyle(CATALOG.byId[hoveredFanCard.templateId].rarity, hoveredFanCard.finish)
+    : null;
 
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/94 p-3 sm:p-4 backdrop-blur-md">
@@ -382,10 +432,12 @@ export const PackOpener: React.FC<Props> = ({
             </div>
             <div className="text-xs text-slate-400">
               {stage === 'sealed' && '高面数 3D 铝箔卡包 · 横向划过顶部虚线实时撕开金属卷边'}
+              {stage === 'fan_peek' &&
+                `卡面背部向上（共 ${revealDeck.length} 张核心叠）· 向右缓慢搓开卡扇窥探 RGB边 / 金边 / 桃红边 / 大师球紫边，或点「快速开卡」`}
               {stage === 'revealing' &&
                 (!isFlipped
-                  ? `第 ${cardIdx + 1} / ${singlePack.cards.length} 张（卡背待揭晓）· 点击卡背翻开正面！`
-                  : `第 ${cardIdx + 1} / ${singlePack.cards.length} 张 · 向左/向上甩飞切下一张，轻点卡面 360° 全景鉴赏`)}
+                  ? `第 ${cardIdx + 1} / ${revealDeck.length} 张（卡背待揭晓）· 点击卡背翻开正面！`
+                  : `第 ${cardIdx + 1} / ${revealDeck.length} 张 · 向左/向上甩飞切下一张，轻点卡面 360° 全景鉴赏`)}
               {stage === 'summary' &&
                 `本次开出总市场估值 $${totalMarketValue.toFixed(2)} · 高罕命中 ${boxHits.length} 张（点击任意卡 360° 旋转鉴赏）`}
             </div>
@@ -399,18 +451,21 @@ export const PackOpener: React.FC<Props> = ({
             >
               {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4 text-emerald-400" />}
             </button>
-            {stage === 'revealing' && (
+            {(stage === 'fan_peek' || stage === 'revealing') && (
               <button
                 onClick={() => setStage('summary')}
-                className="cursor-pointer rounded-lg border border-slate-700 px-3 py-1 text-xs text-slate-300 hover:bg-slate-800"
+                className="flex cursor-pointer items-center gap-1 rounded-lg bg-amber-400/20 border border-amber-400/50 px-3 py-1 text-xs font-bold text-amber-200 hover:bg-amber-400/30"
               >
-                跳过直接总览
+                <FastForward className="h-3.5 w-3.5" />
+                快速开卡
               </button>
             )}
           </div>
         </div>
 
-        {/* STAGE 1: HIGH-POLY 3D THREE.JS PILLOW-POUCH BOOSTER PACK */}
+        {/* ============================================================
+            STAGE 1: HIGH-POLY 3D THREE.JS PILLOW-POUCH BOOSTER PACK
+           ============================================================ */}
         {stage === 'sealed' && (
           <ThreeBoosterPack
             setDef={setDef}
@@ -418,14 +473,168 @@ export const PackOpener: React.FC<Props> = ({
             packCount={packs.length}
             hasJackpot={packHasJackpot || hasGodPack}
             onTearComplete={() => {
-              setIsFlipped(false);
+              setFanSpread(0.08);
+              setHoveredFanIdx(null);
               setCardIdx(0);
-              setStage(isBox ? 'summary' : 'revealing');
+              setIsFlipped(false);
+              setStage('fan_peek'); // Emerges FACE-DOWN ready for slow fan-splay or fast open!
             }}
           />
         )}
 
-        {/* STAGE 2: FACE-DOWN CARD BACK REVEAL -> 3D FLIP -> SWIPE-TO-FLICK STACK */}
+        {/* ============================================================
+            STAGE 1.5: SLOW FAN-SPLAY EDGE PEEK (搓边寻宝: RGB边/金边/大师球紫边!)
+           ============================================================ */}
+        {stage === 'fan_peek' && (
+          <div className="relative flex flex-1 flex-col items-center justify-between gap-4 overflow-hidden px-4 py-6 select-none">
+            {/* Top live collector commentary bar */}
+            <div className="flex flex-wrap items-center justify-center gap-2 min-h-[30px]">
+              {hoveredFanCraft ? (
+                <div
+                  className={`flex items-center gap-2 rounded-full border px-4 py-1 text-xs font-black ${
+                    hoveredFanCraft.isRareEdge
+                      ? 'border-amber-400/70 bg-amber-500/15 text-amber-200 animate-pulse'
+                      : 'border-slate-700 bg-slate-800/80 text-slate-300'
+                  }`}
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  第 {(hoveredFanIdx ?? 0) + 1} 张背面工艺：{hoveredFanCraft.edgeTag}
+                  {hoveredFanCraft.isRareEdge ? ' — 点击直接抽出翻面！' : '（点击可提前翻看）'}
+                </div>
+              ) : fanSpread < 0.25 ? (
+                <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-300">
+                  <Hand className="h-3.5 w-3.5" />
+                  卡面全部背面朝上！在卡堆上按住向右缓慢搓开，看看里面有没有 RGB 边或金边...
+                </div>
+              ) : (
+                <div className="rounded-full border border-slate-700 bg-slate-950/70 px-4 py-1 text-xs font-bold text-slate-200">
+                  已展开 {Math.round(fanSpread * 100)}% · 肉眼识别到{' '}
+                  <span className="font-mono text-amber-300 font-black">{fanRareCount}</span> 处高罕金属/炫彩闪边 · 悬停或点击闪边卡抽出揭晓！
+                </div>
+              )}
+            </div>
+
+            {/* Interactive Hand-Held Fan-Splay Deck Area */}
+            <div
+              onPointerDown={(e) => {
+                // Allow dragging horizontally anywhere on the fan arena to smoothly splay or close the fan!
+                if ((e.target as HTMLElement).closest('button')) return;
+                fanDragRef.current = { startX: e.clientX, startSpread: fanSpread };
+                e.currentTarget.setPointerCapture(e.pointerId);
+              }}
+              onPointerMove={(e) => {
+                if (!fanDragRef.current) return;
+                const dx = e.clientX - fanDragRef.current.startX;
+                updateFanSpread(fanDragRef.current.startSpread + dx / 320);
+              }}
+              onPointerUp={() => {
+                fanDragRef.current = null;
+              }}
+              onPointerCancel={() => {
+                fanDragRef.current = null;
+              }}
+              className="relative flex h-[360px] w-full max-w-4xl cursor-ew-resize items-center justify-center touch-none"
+            >
+              {revealDeck.map((card, i) => {
+                const tpl = CATALOG.byId[card.templateId];
+                const craft = getBackCraftStyle(tpl.rarity, card.finish);
+                const total = revealDeck.length;
+                const mid = (total - 1) / 2;
+                const rel = i - mid; // centered index
+
+                // Tight realistic fan geometry:
+                // - 5-card pack spreads wide enough to inspect generous right-side borders & embossed backs
+                // - 30-card box fans cleanly like the Bilibili screenshot so every single thin metallic/RGB/gold edge glints!
+                const maxTotalSpan = Math.min(540, total <= 10 ? total * 56 : 520);
+                const stepX = total > 1 ? (maxTotalSpan / (total - 1)) * fanSpread : 0;
+                const tx = rel * stepX;
+                const maxAngle = total <= 10 ? 18 : 26;
+                const rot = total > 1 ? (rel / Math.max(1, mid)) * maxAngle * fanSpread : 0;
+                const arcY = Math.abs(rel / Math.max(1, mid || 1)) * 22 * fanSpread;
+                const isHovered = hoveredFanIdx === i;
+
+                return (
+                  <div
+                    key={card.uid}
+                    onMouseEnter={() => setHoveredFanIdx(i)}
+                    onMouseLeave={() => setHoveredFanIdx((prev) => (prev === i ? null : prev))}
+                    onClick={(e) => {
+                      // Click any card in the fan once slightly splayed to pull it out & flip!
+                      if (fanSpread >= 0.2) {
+                        e.stopPropagation();
+                        setCardIdx(i);
+                        setIsFlipped(false);
+                        setStage('revealing');
+                      }
+                    }}
+                    className="absolute w-[178px] sm:w-[205px] transition-transform duration-150 ease-out"
+                    style={{
+                      zIndex: isHovered ? 60 : i + 1,
+                      transformOrigin: '50% 115%',
+                      transform: `translate3d(${tx}px, ${arcY + (isHovered ? -26 : 0)}px, 0) rotate(${rot}deg) scale(${
+                        isHovered ? 1.07 : 1
+                      })`,
+                    }}
+                  >
+                    {/* Extra crisp glowing edge bar on the exposed right side so RGB / Gold / Pink / Purple pops immediately! */}
+                    <div className="relative">
+                      <CardBack rarity={tpl.rarity} finish={card.finish} />
+                      {craft.isRareEdge && fanSpread >= 0.12 && (
+                        <div
+                          className={`pointer-events-none absolute -top-1 -right-1 bottom-0 w-[6px] rounded-r-xl ${craft.edgeStripClass}`}
+                        />
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Bottom Controls: Precision Slow-Fan Slider + Slow Flip vs Fast Open */}
+            <div className="flex w-full max-w-2xl flex-col items-center gap-3">
+              <div className="flex w-full items-center gap-3 rounded-xl border border-slate-800 bg-slate-950/80 px-4 py-2.5">
+                <span className="shrink-0 text-[11px] font-bold text-slate-400">合拢</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  value={fanSpread}
+                  onChange={(e) => updateFanSpread(Number(e.target.value))}
+                  className="w-full accent-emerald-400"
+                />
+                <span className="shrink-0 text-[11px] font-bold text-amber-300">
+                  缓慢搓开 ({Math.round(fanSpread * 100)}%)
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-center gap-3">
+                <button
+                  onClick={() => {
+                    setCardIdx(0);
+                    setIsFlipped(false);
+                    setStage('revealing');
+                  }}
+                  className="flex cursor-pointer items-center gap-2 rounded-xl bg-emerald-500 px-6 py-2.5 text-sm font-black text-slate-950 shadow-lg hover:bg-emerald-400"
+                >
+                  <RotateCw className="h-4 w-4" />
+                  逐张翻面揭晓 ({revealDeck.length} 张)
+                </button>
+                <button
+                  onClick={() => setStage('summary')}
+                  className="flex cursor-pointer items-center gap-2 rounded-xl border border-amber-400/50 bg-amber-400/15 px-6 py-2.5 text-sm font-black text-amber-200 hover:bg-amber-400/25"
+                >
+                  <FastForward className="h-4 w-4" />
+                  快速开卡（一键全翻）
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ============================================================
+            STAGE 2: FACE-DOWN CARD BACK REVEAL -> 3D FLIP -> SWIPE-TO-FLICK
+           ============================================================ */}
         {stage === 'revealing' && currentCard && currentTpl && (
           <div
             className={`relative flex flex-1 flex-col items-center justify-center gap-4 overflow-hidden p-6 transition-colors duration-500 ${
@@ -466,7 +675,7 @@ export const PackOpener: React.FC<Props> = ({
               ) : (
                 <div className="text-xs font-medium text-slate-400">
                   {!isFlipped
-                    ? '卡堆以背面呈现 · 轻点卡背翻开正面揭晓！'
+                    ? '卡背已呈工艺质感 · 轻点卡背翻开正面揭晓！'
                     : '← 向左或向上滑动甩飞当前卡 · 轻点卡面 360° 自由旋转鉴赏'}
                 </div>
               )}
@@ -474,15 +683,15 @@ export const PackOpener: React.FC<Props> = ({
 
             {/* 3D Stacked Deck Container */}
             <div className="relative h-[445px] w-[265px] sm:w-[282px] flex items-center justify-center">
-              {/* 3rd card depth layer (face-down) */}
-              {singlePack.cards[cardIdx + 2] && (
+              {/* 3rd card depth layer */}
+              {revealDeck[cardIdx + 2] && (
                 <div
-                  className="pointer-events-none absolute inset-x-3 top-4 bottom-2 rounded-2xl border border-slate-700/70 bg-[#051120]"
+                  className="pointer-events-none absolute inset-x-3 top-4 bottom-2 rounded-2xl border border-slate-700/70 bg-[#0b3b75]"
                   style={{ transform: 'scale(0.89) translateY(16px)' }}
                 />
               )}
 
-              {/* 2nd card (NEXT CARD — ALSO FACE-DOWN with glowing rarity edge peek!) */}
+              {/* 2nd card (NEXT CARD — FACE-DOWN WITH ITS TRUE BACK CRAFT & EDGE PEEK!) */}
               {nextCard && nextTpl && (
                 <div
                   className="pointer-events-none absolute inset-x-0 top-1 transition-transform duration-150 ease-out"
@@ -495,8 +704,8 @@ export const PackOpener: React.FC<Props> = ({
                       nextPeek ? `${nextPeek.bar} ${nextPeek.glow}` : 'from-slate-600 via-slate-500 to-slate-600'
                     }`}
                   />
-                  <div className="opacity-90">
-                    <CardBack />
+                  <div className="opacity-92">
+                    <CardBack rarity={nextTpl.rarity} finish={nextCard.finish} />
                   </div>
                 </div>
               )}
@@ -524,14 +733,12 @@ export const PackOpener: React.FC<Props> = ({
                       }),
                 }}
               >
-                {/* Live directional flick badge while dragging */}
                 {isFlipped && isDraggingCard && dragRatio > 0.35 && (
                   <div className="pointer-events-none absolute top-3 right-3 z-30 rounded-full bg-emerald-400 px-3 py-1 text-[11px] font-black text-slate-950 shadow-lg">
                     松手甩飞 →
                   </div>
                 )}
 
-                {/* 3D Flipper Body (rotateY: 180deg = Face-Down Back, 0deg = Revealed Front) */}
                 <div
                   className="relative w-full transition-transform duration-500"
                   style={{
@@ -540,7 +747,7 @@ export const PackOpener: React.FC<Props> = ({
                     transitionTimingFunction: 'cubic-bezier(0.22, 1, 0.36, 1)',
                   }}
                 >
-                  {/* FRONT FACE (Revealed when rotateY = 0deg) */}
+                  {/* FRONT FACE */}
                   <div style={{ backfaceVisibility: 'hidden' }}>
                     <CardTile
                       card={currentTpl}
@@ -551,7 +758,7 @@ export const PackOpener: React.FC<Props> = ({
                     />
                   </div>
 
-                  {/* BACK FACE (Shown initially when rotateY = 180deg!) */}
+                  {/* BACK FACE (Shows true rarity back & edge craft!) */}
                   <div
                     className="absolute inset-0"
                     style={{
@@ -560,11 +767,9 @@ export const PackOpener: React.FC<Props> = ({
                     }}
                   >
                     <CardBack
-                      auraClass={
-                        currentPeek
-                          ? currentPeek.aura
-                          : 'ring-2 ring-amber-400/60 shadow-[0_12px_32px_rgba(0,0,0,0.65)]'
-                      }
+                      rarity={currentTpl.rarity}
+                      finish={currentCard.finish}
+                      auraClass={currentPeek?.aura}
                       hintLabel="轻点翻开正面"
                     />
                   </div>
@@ -574,6 +779,12 @@ export const PackOpener: React.FC<Props> = ({
 
             {/* Bottom Controls */}
             <div className="flex flex-wrap items-center justify-center gap-3">
+              <button
+                onClick={() => setStage('fan_peek')}
+                className="cursor-pointer rounded-xl border border-slate-700 bg-slate-800/80 px-3.5 py-2.5 text-xs font-bold text-slate-300 hover:bg-slate-700"
+              >
+                ← 返回搓卡扇
+              </button>
               {!isFlipped ? (
                 <button
                   onClick={flipCurrentCard}
@@ -595,7 +806,7 @@ export const PackOpener: React.FC<Props> = ({
                     onClick={() => flickCurrentCard(-480, -90)}
                     className="cursor-pointer rounded-xl bg-emerald-500 px-7 py-2.5 text-sm font-black text-slate-950 shadow-lg hover:bg-emerald-400"
                   >
-                    {cardIdx + 1 < singlePack.cards.length ? '甩飞切下一张 →' : '查看本包战果 ✓'}
+                    {cardIdx + 1 < revealDeck.length ? '甩飞切下一张 →' : '查看本包战果 ✓'}
                   </button>
                 </>
               )}
@@ -603,7 +814,9 @@ export const PackOpener: React.FC<Props> = ({
           </div>
         )}
 
-        {/* STAGE 3: SUMMARY & BOX HITS SPOTLIGHT */}
+        {/* ============================================================
+            STAGE 3: SUMMARY & BOX HITS SPOTLIGHT
+           ============================================================ */}
         {stage === 'summary' && (
           <div className="flex flex-1 flex-col overflow-hidden">
             <div className="flex-1 overflow-y-auto p-5">
