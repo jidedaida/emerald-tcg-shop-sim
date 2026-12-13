@@ -7,7 +7,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type { CardTemplate, Finish, GradeRank, Rarity } from '../types';
 import { tcgdexImg } from '../data/catalog';
 import { FINISH_LABELS, RARITY_LABELS } from '../engine/economy';
-import { createEmeraldCardBackTexture } from './CardBack';
+import { CARD_BACK_IMAGE } from './CardBack';
 
 interface Props {
   card: CardTemplate;
@@ -267,19 +267,13 @@ const BACK_FRAGMENT =
   SHARED_GLSL +
   `
 uniform sampler2D tBack;
-uniform float uCraftMode;
 void main() {
   vec2 uv = vUv;
   vec3 art = texture2D(tBack, uv).rgb;
-  float w = wave(uv);
-  float shimmerStrength = uCraftMode < 0.5 ? 0.06 : 0.22;
-  vec3 foil = spectrum(w * 0.85 + noise(uv * 6.0) * 0.12);
-  float sweep = pow(max(0.0, sin((uv.x * 0.78 - uv.y * 0.42 + uView.x * 1.9 + uView.y * 1.1) * 6.283)), 10.0);
-  vec3 col = mix(art, overlay(art, foil), uFoil * shimmerStrength);
-  col += foil * sweep * uFoil * shimmerStrength;
-  if (uCraftMode >= 4.5) {
-    col += vec3(0.82, 0.94, 1.0) * star(uv) * uFoil * 0.35;
-  }
+  // Authentic satin paper-stock sheen on official blue card back
+  float softDiff = 0.94 + 0.08 * clamp(dot(normalize(uView), vec3(0.0, 0.25, 1.0)), 0.0, 1.0);
+  float sweep = pow(max(0.0, sin((uv.x * 0.78 - uv.y * 0.42 + uView.x * 1.9 + uView.y * 1.1) * 6.283)), 12.0);
+  vec3 col = art * softDiff + vec3(0.10, 0.14, 0.20) * sweep;
   gl_FragColor = vec4(pow(max(col, vec3(0.0)), vec3(2.2)), 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -476,12 +470,8 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
     let lastTime = performance.now();
     let elapsed = 0;
 
-    const backTex = createEmeraldCardBackTexture(
-      `${holo?.edition ?? card.cardNumber} · ${card.setId}`
-    );
-
     const uniforms: Record<string, THREE.IUniform> = {
-      tBack: { value: backTex },
+      tBack: { value: null },
       uTime: { value: 0 },
       uView: { value: new THREE.Vector3(0, 0, 1) },
       uFoil: { value: foil },
@@ -507,9 +497,15 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
 
     const loader = new THREE.TextureLoader();
     loader.setCrossOrigin('anonymous');
+    let loadedBackTex: THREE.Texture | null = null;
 
     const loadTextures = async () => {
       try {
+        const tBack = await loader.loadAsync(CARD_BACK_IMAGE);
+        tBack.colorSpace = THREE.NoColorSpace;
+        tBack.anisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), 8);
+        loadedBackTex = tBack;
+        uniforms.tBack.value = tBack;
         let frontMat: THREE.ShaderMaterial;
         if (holo) {
           const [tSubject, tBackground, tText, tLine] = await Promise.all([
@@ -702,7 +698,7 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
       container.removeEventListener('pointercancel', onUp);
       container.removeEventListener('wheel', onWheel);
       window.removeEventListener('keydown', onKeyDown);
-      backTex.dispose();
+      loadedBackTex?.dispose();
       renderer.dispose();
     };
   }, [card.id, finish]);

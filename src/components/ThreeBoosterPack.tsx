@@ -4,7 +4,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { Hand, Scissors } from 'lucide-react';
 import type { SetDefinition } from '../data/catalog';
 import { packSfx } from '../utils/sfx';
-import { createEmeraldCardBackTexture } from './CardBack';
+import { CARD_BACK_IMAGE, loadOfficialCardBackTexture } from './CardBack';
 
 interface Props {
   setDef: SetDefinition;
@@ -436,7 +436,8 @@ export const ThreeBoosterPack: React.FC<Props> = ({
     packRoot.add(slitGlowMesh);
 
     // 3D Face-Down Card Stack tucked INSIDE the booster pack (rises out when burst triggers!)
-    const cardBackTex = createEmeraldCardBackTexture(`${setDef.id} · SEALED DECK`);
+    const cardBackTex = loadOfficialCardBackTexture(8, true);
+    void CARD_BACK_IMAGE;
     const innerStackGroup = new THREE.Group();
     const cardBackMat = new THREE.MeshPhysicalMaterial({
       map: cardBackTex,
