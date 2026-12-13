@@ -172,14 +172,31 @@ describe('Emerald TCG Economy & Persistence Engine', () => {
     assert.equal(bad.ok, false);
   });
 
-  it('appreciates sealed boxes over time up to 1.6x cap', () => {
+  it('blocks same-day sealed box arbitrage and appreciates only after holding >= 3 days', () => {
     const base = economy.createInitialState();
-    const neutral = { ...base, activeEvent: { id: 'n', title: '', description: '', multiplier: 1, startDay: 1, endDay: 99 } };
-    const day1 = economy.getSealedBoxMarketPrice('EM1', neutral);
-    assert.equal(day1.mult, 1);
+    const lateState = {
+      ...base,
+      day: 60,
+      repXp: 15000,
+      upgrades: { ...base.upgrades, wholesaleLv: 3 },
+      activeEvent: { id: 'n', title: '', description: '', multiplier: 1, startDay: 1, endDay: 99 },
+    };
+    const discountedCost = Math.round(127.5 * (1 - 0.06) * 100) / 100; // $119.85
+    const freshLot = economy.createSealedBoxLot('EM1', discountedCost, lateState);
 
-    const lateGame = { ...neutral, day: 120, repXp: 15000 };
-    const day120 = economy.getSealedBoxMarketPrice('EM1', lateGame);
-    assert.ok(day120.mult > 1.2 && day120.mult <= 1.6, `Expected 1.2 < mult <= 1.6, got ${day120.mult}`);
+    // Same-day resale MUST lose money (strictly < discountedCost)
+    const sameDay = economy.getSealedBoxLotMarketPrice(freshLot, lateState);
+    assert.equal(sameDay.isMatured, false);
+    assert.ok(
+      sameDay.price < discountedCost,
+      `Same-day resale ($${sameDay.price}) must be strictly below discounted buy cost ($${discountedCost})`
+    );
+
+    // After holding 20 days + unlocking a newer set -> appreciates cleanly up to 1.6x cap
+    const heldLot = { ...freshLot, boughtDay: 10, unlockedLaterAtBuy: 0 };
+    const later = economy.getSealedBoxLotMarketPrice(heldLot, lateState);
+    assert.equal(later.isMatured, true);
+    assert.ok(later.mult > 1.2 && later.mult <= 1.6, `Expected 1.2 < mult <= 1.6, got ${later.mult}`);
+    assert.ok(later.price > discountedCost);
   });
 });

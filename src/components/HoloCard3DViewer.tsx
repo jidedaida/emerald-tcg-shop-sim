@@ -585,14 +585,67 @@ function createGradingSlabGroup(
   labelTex.anisotropy = 8;
   texturesToDispose.push(labelTex);
 
-  const labelGeo = new THREE.PlaneGeometry(5.38, 1.32);
-  const labelMat = new THREE.MeshBasicMaterial({ map: labelTex, side: THREE.DoubleSide });
-  geometriesToDispose.push(labelGeo);
-  materialsToDispose.push(labelMat);
+  // Back Plaque: Authentic EGA Verification Barcode & Serial Number (prevents mirrored text on flip!)
+  const backCanvas = document.createElement('canvas');
+  backCanvas.width = 1024;
+  backCanvas.height = 256;
+  const bctx = backCanvas.getContext('2d')!;
+  bctx.fillStyle = isBL ? '#09090b' : '#0f172a';
+  bctx.fillRect(0, 0, 1024, 256);
+  bctx.strokeStyle = isBL ? '#fbbf24' : is10 ? '#fef08a' : is9 ? '#34d399' : '#64748b';
+  bctx.lineWidth = 8;
+  bctx.strokeRect(10, 10, 1004, 236);
 
-  const labelFront = new THREE.Mesh(labelGeo, labelMat);
-  labelFront.position.set(0, 4.86, 0.02);
-  slabGroup.add(labelFront);
+  bctx.fillStyle = isBL ? '#fde68a' : '#e2e8f0';
+  bctx.font = '800 28px Inter, Arial, sans-serif';
+  bctx.fillText('EGA CERTIFIED AUTHENTIC · TAMPER-EVIDENT SONIC SEAL', 44, 66);
+
+  const serial = `CERT #EGA-${String(card.dexId).padStart(3, '0')}-${card.setId.replace('-', '')}-${grade}`;
+  bctx.fillStyle = '#94a3b8';
+  bctx.font = '700 26px monospace';
+  bctx.fillText(serial, 44, 114);
+
+  // Procedural crisp barcode bars on back plaque
+  let bx = 44;
+  for (let i = 0; i < 64; i++) {
+    const bw = ((i * 7 + card.dexId) % 3 === 0 ? 7 : 3);
+    if ((i + card.dexId) % 2 === 0 || i % 5 === 0) {
+      bctx.fillStyle = isBL ? '#fde68a' : '#f8fafc';
+      bctx.fillRect(bx, 140, bw, 74);
+    }
+    bx += bw + 4;
+  }
+
+  // Right seal emblem on back plaque
+  bctx.strokeStyle = isBL ? '#fbbf24' : '#34d399';
+  bctx.lineWidth = 4;
+  bctx.beginPath();
+  bctx.arc(890, 134, 62, 0, Math.PI * 2);
+  bctx.stroke();
+  bctx.fillStyle = isBL ? '#fbbf24' : '#34d399';
+  bctx.textAlign = 'center';
+  bctx.font = '900 32px Inter, sans-serif';
+  bctx.fillText('EGA', 890, 132);
+  bctx.font = '700 20px monospace';
+  bctx.fillText(grade, 890, 162);
+
+  const backLabelTex = new THREE.CanvasTexture(backCanvas);
+  backLabelTex.colorSpace = THREE.SRGBColorSpace;
+  backLabelTex.anisotropy = 8;
+  texturesToDispose.push(backLabelTex);
+
+  const labelGeo = new THREE.PlaneGeometry(5.38, 1.32);
+  const frontLabelMat = new THREE.MeshBasicMaterial({ map: labelTex, side: THREE.FrontSide });
+  const backLabelMat = new THREE.MeshBasicMaterial({ map: backLabelTex, side: THREE.FrontSide });
+  geometriesToDispose.push(labelGeo);
+  materialsToDispose.push(frontLabelMat, backLabelMat);
+
+  const labelFront = new THREE.Mesh(labelGeo, frontLabelMat);
+  labelFront.position.set(0, 4.86, 0.03);
+  const labelBack = new THREE.Mesh(labelGeo, backLabelMat);
+  labelBack.position.set(0, 4.86, -0.03);
+  labelBack.rotation.y = Math.PI;
+  slabGroup.add(labelFront, labelBack);
 
   return slabGroup;
 }
@@ -659,12 +712,19 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
     camera.position.set(0, 0, 17.5);
     camera.lookAt(0, 0, 0);
 
-    const renderer = new THREE.WebGLRenderer({
-      antialias: true,
-      alpha: true,
-      preserveDrawingBuffer: true,
-      powerPreference: 'high-performance',
-    });
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: true,
+        alpha: true,
+        preserveDrawingBuffer: false,
+        powerPreference: 'high-performance',
+      });
+    } catch {
+      setErrorMsg('当前浏览器环境暂不支持 WebGL 3D 渲染（已切换为 2D 卡面预览）');
+      setLoading(false);
+      return;
+    }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.NoToneMapping;
@@ -938,8 +998,14 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
       resize();
     };
     ctrlRef.current.savePng = () => {
-      if (exBackdropRef.current) renderer.render(scene, camera);
-      else composer.render();
+      if (exBackdropRef.current) {
+        renderer.setClearColor(0x000000, 0);
+        renderer.clear();
+        renderer.render(scene, camera);
+      } else {
+        renderer.setClearColor(0xffffff, 1);
+        composer.render();
+      }
       const a = document.createElement('a');
       a.download = `${holo?.slug ?? card.id}-holographic.png`;
       a.href = renderer.domElement.toDataURL('image/png');
@@ -1117,8 +1183,15 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
           </div>
         )}
         {errorMsg && (
-          <div className="absolute inset-0 flex items-center justify-center text-sm text-rose-500">
-            {errorMsg}
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 p-6 text-center">
+            <img
+              src={holo ? `${holo.basePath}/assets/preview.webp` : tcgdexImg(card.image, 'high')}
+              alt={card.zhName}
+              className="max-h-[65vh] rounded-2xl shadow-2xl ring-2 ring-amber-400/60"
+            />
+            <div className="rounded-lg bg-slate-900/90 px-3 py-1.5 text-xs text-amber-300">
+              {errorMsg}
+            </div>
           </div>
         )}
         <div

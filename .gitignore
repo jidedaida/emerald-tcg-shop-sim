@@ -7,4 +7,5 @@ dist/
 __pycache__/
 *.pyc
 *.tsbuildinfo
-holo-cards/*/preview.png
+# Source lossless PNG exports (runtime serves compressed WebP from public/holo-cards/)
+holo-cards/

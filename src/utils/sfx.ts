@@ -1,46 +1,99 @@
-/** Zero-dependency Web Audio API procedural sound effects for pack tearing & card flicking */
+/** Zero-dependency Web Audio API procedural sound effects with reusable noise buffer & persisted mute */
+
+const MUTE_STORAGE_KEY = 'emerald_tcg_sfx_muted';
 
 class PackAudioEngine {
   private ctx: AudioContext | null = null;
-  public muted = false;
+  private sharedNoiseBuf: AudioBuffer | null = null;
+  private _muted: boolean;
+
+  constructor() {
+    let saved = false;
+    try {
+      saved = typeof window !== 'undefined' && localStorage.getItem(MUTE_STORAGE_KEY) === '1';
+    } catch {
+      saved = false;
+    }
+    this._muted = saved;
+  }
+
+  get muted(): boolean {
+    return this._muted;
+  }
+
+  set muted(val: boolean) {
+    this._muted = val;
+    try {
+      if (typeof window !== 'undefined') {
+        localStorage.setItem(MUTE_STORAGE_KEY, val ? '1' : '0');
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
 
   private ensure(): AudioContext | null {
-    if (this.muted || typeof window === 'undefined') return null;
+    if (this._muted || typeof window === 'undefined') return null;
     if (!this.ctx) {
-      const AC = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      const AC =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!AC) return null;
       this.ctx = new AC();
     }
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
+    if (!this.sharedNoiseBuf) {
+      // Pre-allocate 1 second of white noise once and reuse slices across all ticks/bursts (zero per-tick GC!)
+      const len = this.ctx.sampleRate;
+      const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        data[i] = Math.random() * 2 - 1;
+      }
+      this.sharedNoiseBuf = buf;
+    }
     return this.ctx;
+  }
+
+  private playFilteredNoise(
+    ctx: AudioContext,
+    dur: number,
+    filterType: BiquadFilterType,
+    freqStart: number,
+    freqEnd: number | null,
+    q: number,
+    peakGain: number
+  ) {
+    if (!this.sharedNoiseBuf) return;
+    const now = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.sharedNoiseBuf;
+    const maxOffset = Math.max(0, this.sharedNoiseBuf.duration - dur - 0.02);
+    const offset = Math.random() * maxOffset;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = filterType;
+    filter.frequency.setValueAtTime(freqStart, now);
+    if (freqEnd !== null) {
+      filter.frequency.exponentialRampToValueAtTime(freqEnd, now + dur);
+    }
+    filter.Q.setValueAtTime(q, now);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(peakGain, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    src.connect(filter).connect(gain).connect(ctx.destination);
+    src.start(now, offset, dur);
   }
 
   /** Crisp micro-crinkle tick played as the user drags across the foil tear line */
   playTearTick(progress: number) {
     const ctx = this.ensure();
     if (!ctx) return;
-    const now = ctx.currentTime;
-    const dur = 0.045;
-    const buf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * dur), ctx.sampleRate);
-    const data = buf.getChannelData(0);
-    for (let i = 0; i < data.length; i++) {
-      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (data.length * 0.35));
-    }
-    const src = ctx.createBufferSource();
-    src.buffer = buf;
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(1800 + progress * 2400, now);
-    filter.Q.setValueAtTime(2.4, now);
-
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.11, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
-
-    src.connect(filter).connect(gain).connect(ctx.destination);
-    src.start(now);
+    this.playFilteredNoise(ctx, 0.045, 'bandpass', 1800 + progress * 2400, null, 2.4, 0.11);
   }
 
   /** Dramatic foil pop + rising shimmer burst when tear completes (>= 75%) */
@@ -49,25 +102,8 @@ class PackAudioEngine {
     if (!ctx) return;
     const now = ctx.currentTime;
 
-    // Foil snap noise
-    const dur = 0.22;
-    const buf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * dur), ctx.sampleRate);
-    const data = buf.getChannelData(0);
-    for (let i = 0; i < data.length; i++) {
-      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (data.length * 0.28));
-    }
-    const noise = ctx.createBufferSource();
-    noise.buffer = buf;
-    const hp = ctx.createBiquadFilter();
-    hp.type = 'highpass';
-    hp.frequency.setValueAtTime(1200, now);
-    const ng = ctx.createGain();
-    ng.gain.setValueAtTime(0.18, now);
-    ng.gain.exponentialRampToValueAtTime(0.001, now + dur);
-    noise.connect(hp).connect(ng).connect(ctx.destination);
-    noise.start(now);
+    this.playFilteredNoise(ctx, 0.22, 'highpass', 1200, null, 0.9, 0.18);
 
-    // Rising crystalline arpeggio
     const notes = isHighHit ? [523.25, 659.25, 783.99, 1046.5, 1318.5] : [440, 554.37, 659.25];
     notes.forEach((freq, i) => {
       const osc = ctx.createOscillator();
@@ -88,48 +124,14 @@ class PackAudioEngine {
   playCardFlick() {
     const ctx = this.ensure();
     if (!ctx) return;
-    const now = ctx.currentTime;
-    const dur = 0.14;
-    const buf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * dur), ctx.sampleRate);
-    const data = buf.getChannelData(0);
-    for (let i = 0; i < data.length; i++) {
-      data[i] = (Math.random() * 2 - 1) * Math.sin((i / data.length) * Math.PI);
-    }
-    const src = ctx.createBufferSource();
-    src.buffer = buf;
-    const bp = ctx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(600, now);
-    bp.frequency.exponentialRampToValueAtTime(1900, now + dur);
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.14, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
-    src.connect(bp).connect(g).connect(ctx.destination);
-    src.start(now);
+    this.playFilteredNoise(ctx, 0.14, 'bandpass', 600, 1900, 1.4, 0.14);
   }
 
   /** Subtle crisp paper slide tick played while slowly fanning out the face-down deck */
   playFanRiffle(spread: number) {
     const ctx = this.ensure();
     if (!ctx) return;
-    const now = ctx.currentTime;
-    const dur = 0.032;
-    const buf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * dur), ctx.sampleRate);
-    const data = buf.getChannelData(0);
-    for (let i = 0; i < data.length; i++) {
-      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (data.length * 0.3));
-    }
-    const src = ctx.createBufferSource();
-    src.buffer = buf;
-    const bp = ctx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(1200 + spread * 1600, now);
-    bp.Q.setValueAtTime(1.8, now);
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.075, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
-    src.connect(bp).connect(g).connect(ctx.destination);
-    src.start(now);
+    this.playFilteredNoise(ctx, 0.032, 'bandpass', 1200 + spread * 1600, null, 1.8, 0.075);
   }
 
   /** Rich chord chime when revealing AR / SR / SAR / UR / Master Ball */

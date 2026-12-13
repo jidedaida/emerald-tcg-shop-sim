@@ -345,6 +345,7 @@ export const ThreeBoosterPack: React.FC<Props> = ({
   const mountRef = useRef<HTMLDivElement>(null);
   const [ripProgress, setRipProgress] = useState(0);
   const [bursting, setBursting] = useState(false);
+  const [webglFailed, setWebglFailed] = useState(false);
   const [tearTrackStyle, setTearTrackStyle] = useState<{ topPct: number; widthPx: number }>({
     topPct: 19,
     widthPx: 240,
@@ -366,6 +367,10 @@ export const ThreeBoosterPack: React.FC<Props> = ({
     setBursting(true);
     burstStartRef.current = performance.now();
     packSfx.playPackBurst(hasJackpot);
+    if (webglFailed && !completedRef.current) {
+      completedRef.current = true;
+      window.setTimeout(() => onTearComplete(), 220);
+    }
   };
 
   useEffect(() => {
@@ -379,7 +384,13 @@ export const ThreeBoosterPack: React.FC<Props> = ({
     const camera = new THREE.PerspectiveCamera(34, container.clientWidth / Math.max(1, container.clientHeight), 0.1, 100);
     camera.position.set(0, 0.12, 9.6);
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+    } catch {
+      setWebglFailed(true);
+      return;
+    }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.25;
@@ -771,12 +782,36 @@ export const ThreeBoosterPack: React.FC<Props> = ({
         pointerTiltRef.current = { rx: ny * 0.24, ry: nx * 0.36 };
       }}
     >
-      {/* 3D WebGL Canvas Stage */}
-      <div className="relative h-[440px] w-full max-w-[460px]">
-        <div ref={mountRef} className="h-full w-full" />
+      {/* 3D WebGL Canvas Stage (or graceful 2D fallback when WebGL is disabled) */}
+      <div className="relative h-[440px] w-full max-w-[460px] flex items-center justify-center">
+        {webglFailed ? (
+          <div className="flex flex-col items-center gap-4">
+            <div
+              onClick={triggerBurst}
+              className="relative flex h-[360px] w-[235px] cursor-pointer flex-col justify-between overflow-hidden rounded-2xl border-2 border-amber-300/70 bg-gradient-to-br from-emerald-950 via-slate-900 to-slate-950 p-4 shadow-2xl transition hover:scale-105"
+            >
+              {setDef.coverImage && (
+                <img
+                  src={setDef.coverImage}
+                  alt={setDef.name}
+                  className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-55"
+                />
+              )}
+              <div className="relative z-10 rounded-full bg-slate-950/80 px-3 py-1 text-center text-[10px] font-black text-amber-300 border border-amber-400/50">
+                {setDef.id} · 2D 铝箔卡包
+              </div>
+              <div className="relative z-10 rounded-xl bg-slate-950/85 p-3 text-center border border-emerald-400/40">
+                <div className="text-sm font-black text-white">{setDef.name}</div>
+                <div className="mt-1 text-[11px] font-bold text-emerald-300">点击直接撕开封口 →</div>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div ref={mountRef} className="h-full w-full" />
+        )}
 
         {/* Invisible ergonomic swipe-to-tear track aligned precisely to the 3D pack's top jagged tear seam */}
-        {!bursting && (
+        {!bursting && !webglFailed && (
           <div
             onPointerDown={(e) => {
               e.currentTarget.setPointerCapture(e.pointerId);

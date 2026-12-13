@@ -35,7 +35,9 @@ export const PacksTab: React.FC<Props> = ({
   onRipSealedBox,
   onSellSealedBox,
 }) => {
-  const heldSealedSets = SET_DEFINITIONS.filter((s) => (state.sealedBoxes[s.id] ?? 0) > 0);
+  const heldSealedSets = SET_DEFINITIONS.filter(
+    (s) => (state.sealedBoxLots ?? []).some((l) => l.setId === s.id)
+  );
 
   return (
     <div className="space-y-8">
@@ -121,13 +123,14 @@ export const PacksTab: React.FC<Props> = ({
               </h2>
             </div>
             <span className="text-[11px] text-slate-400">
-              可随时高位套现，或忍不住亲自拆开！
+              每盒按实际持有天数计价：满 3 天起享绝版升值（未满 3 天急卖按 88% 渠道折价回收）
             </span>
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {heldSealedSets.map((def) => {
-              const qty = state.sealedBoxes[def.id] ?? 0;
-              const { price, mult } = getSealedBoxMarketPrice(def.id, state);
+              const lots = (state.sealedBoxLots ?? []).filter((l) => l.setId === def.id);
+              const qty = lots.length;
+              const { price, mult, heldDays, isMatured } = getSealedBoxMarketPrice(def.id, state);
               const gainPct = Math.round((mult - 1) * 100);
               return (
                 <div
@@ -141,20 +144,32 @@ export const PacksTab: React.FC<Props> = ({
                         ×{qty} 盒
                       </span>
                     </div>
-                    <div className="mt-1 flex items-center gap-2 font-mono text-xs">
-                      <span className="text-emerald-400 font-bold">当前市价 ${price.toFixed(2)}</span>
-                      <span className={`inline-flex items-center gap-0.5 text-[10px] ${gainPct > 0 ? 'text-amber-300' : 'text-slate-400'}`}>
+                    <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-xs">
+                      <span className={`font-bold ${isMatured ? 'text-emerald-400' : 'text-slate-300'}`}>
+                        市价 ${price.toFixed(2)}
+                      </span>
+                      <span
+                        className={`inline-flex items-center gap-0.5 text-[10px] ${
+                          isMatured && gainPct > 0 ? 'text-amber-300' : 'text-rose-300'
+                        }`}
+                      >
                         <TrendingUp className="h-3 w-3" />
-                        {gainPct >= 0 ? `+${gainPct}%` : `${gainPct}%`}
+                        {isMatured
+                          ? `${gainPct >= 0 ? `+${gainPct}%` : `${gainPct}%`} · 已持${heldDays}天`
+                          : `锁仓中 (${heldDays}/3天)`}
                       </span>
                     </div>
                   </div>
                   <div className="flex shrink-0 flex-col gap-1.5">
                     <button
                       onClick={() => onSellSealedBox(def.id)}
-                      className="cursor-pointer rounded-lg bg-amber-400 px-2.5 py-1 text-[11px] font-black text-slate-950 hover:bg-amber-300"
+                      className={`cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-black ${
+                        isMatured
+                          ? 'bg-amber-400 text-slate-950 hover:bg-amber-300'
+                          : 'bg-slate-700 text-slate-200 hover:bg-slate-600'
+                      }`}
                     >
-                      卖出 +${price.toFixed(0)}
+                      {isMatured ? `卖出 +$${price.toFixed(0)}` : `急售 $${price.toFixed(0)}`}
                     </button>
                     <button
                       onClick={() => onRipSealedBox(def.id)}

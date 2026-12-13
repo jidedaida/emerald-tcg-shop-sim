@@ -14,6 +14,7 @@ import { CATALOG, SET_DEFINITIONS } from './data/catalog';
 import {
   ACHIEVEMENTS,
   createInitialState,
+  createSealedBoxLot,
   exportGameStateJson,
   getBulkSellPrice,
   getCardMarketPrice,
@@ -22,7 +23,7 @@ import {
   getExpeditedGradingConfig,
   getGradingConfig,
   getOptimalRatioForCard,
-  getSealedBoxMarketPrice,
+  getSealedBoxLotMarketPrice,
   getShelfCapacity,
   getShopLevel,
   getWholesaleDiscount,
@@ -160,6 +161,7 @@ export default function App() {
       showToast(`资金不足！囤盒需要 $${cost.toFixed(2)}`);
       return;
     }
+    const newLot = createSealedBoxLot(setId, cost, state);
     setState((prev) => ({
       ...prev,
       cash: Math.round((prev.cash - cost) * 100) / 100,
@@ -167,12 +169,16 @@ export default function App() {
         ...prev.sealedBoxes,
         [setId]: (prev.sealedBoxes[setId] ?? 0) + 1,
       },
+      sealedBoxLots: [...(prev.sealedBoxLots ?? []), newLot],
     }));
-    showToast(`已封存 1 盒 ${def.id} 至绝版冷库（-$${cost.toFixed(2)}），静待升值！`);
+    showToast(`已封存 1 盒 ${def.id} 至绝版冷库（-$${cost.toFixed(2)}），持有满 3 天后开始享受绝版升值！`);
   };
 
   const handleRipSealedBox = (setId: SetId) => {
-    if ((state.sealedBoxes[setId] ?? 0) <= 0) return;
+    const lots = (state.sealedBoxLots ?? []).filter((l) => l.setId === setId);
+    if (lots.length === 0) return;
+    // Rip newest lot first so older appreciating lots keep maturing!
+    const newest = [...lots].sort((a, b) => b.boughtDay - a.boughtDay)[0];
     const { packs, godPackCount } = openBoosterBox(setId, state.day);
     setState((prev) => ({
       ...prev,
@@ -180,6 +186,7 @@ export default function App() {
         ...prev.sealedBoxes,
         [setId]: Math.max(0, (prev.sealedBoxes[setId] ?? 0) - 1),
       },
+      sealedBoxLots: (prev.sealedBoxLots ?? []).filter((l) => l.id !== newest.id),
       totalPacksOpened: prev.totalPacksOpened + packs.length,
       totalBoxesOpened: prev.totalBoxesOpened + 1,
       godPacksOpened: prev.godPacksOpened + godPackCount,
@@ -188,20 +195,29 @@ export default function App() {
   };
 
   const handleSellSealedBox = (setId: SetId) => {
-    if ((state.sealedBoxes[setId] ?? 0) <= 0) return;
-    const { price, mult } = getSealedBoxMarketPrice(setId, state);
+    const lots = (state.sealedBoxLots ?? []).filter((l) => l.setId === setId);
+    if (lots.length === 0) return;
+    // Sell oldest (most matured) lot first!
+    const oldest = [...lots].sort((a, b) => a.boughtDay - b.boughtDay)[0];
+    const { price, mult, heldDays, isMatured } = getSealedBoxLotMarketPrice(oldest, state);
+    const repGain = isMatured && price > oldest.boughtPrice ? 20 : 0;
     setState((prev) => ({
       ...prev,
       cash: Math.round((prev.cash + price) * 100) / 100,
       totalRevenue: Math.round((prev.totalRevenue + price) * 100) / 100,
-      repXp: prev.repXp + 20,
-      sealedBoxesSold: (prev.sealedBoxesSold ?? 0) + 1,
+      repXp: prev.repXp + repGain,
+      sealedBoxesSold: (prev.sealedBoxesSold ?? 0) + (isMatured ? 1 : 0),
       sealedBoxes: {
         ...prev.sealedBoxes,
         [setId]: Math.max(0, (prev.sealedBoxes[setId] ?? 0) - 1),
       },
+      sealedBoxLots: (prev.sealedBoxLots ?? []).filter((l) => l.id !== oldest.id),
     }));
-    showToast(`已按 ${Math.round(mult * 100)}% 二级市场价售出 1 盒 ${setId}：+$${price.toFixed(2)}！`);
+    showToast(
+      isMatured
+        ? `持有 ${heldDays} 天的 ${setId} 未拆盒按 ${Math.round(mult * 100)}% 售出：+$${price.toFixed(2)}！`
+        : `未满 3 天锁仓期，已按渠道回收价（88%）急售 1 盒 ${setId}：+$${price.toFixed(2)}`
+    );
   };
 
   const handleFinishOpening = (keepCards: OwnedCard[], bulkSoldCash: number) => {

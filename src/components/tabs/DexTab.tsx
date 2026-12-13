@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useDeferredValue, useMemo, useState } from 'react';
 import { CheckCircle2, Eye, Search, X } from 'lucide-react';
 import type { CardTemplate, Finish, GameState, GradeRank } from '../../types';
 import { ACTIVE_DEX_COUNT, CATALOG, DEFERRED_POKEMON, tcgdexImg } from '../../data/catalog';
@@ -14,6 +14,7 @@ interface Props {
 
 export const DexTab: React.FC<Props> = ({ state, onClaimAchievement, onInspect3D }) => {
   const [dexQuery, setDexQuery] = useState('');
+  const deferredQuery = useDeferredValue(dexQuery);
   const [dexFilter, setDexFilter] = useState<'all' | 'hoenn' | 'found' | 'missing'>('all');
   const [selectedDexId, setSelectedDexId] = useState<number | null>(null);
 
@@ -40,8 +41,8 @@ export const DexTab: React.FC<Props> = ({ state, onClaimAchievement, onInspect3D
       if (dexFilter === 'hoenn' && id < 252) continue;
       if (dexFilter === 'found' && !found) continue;
       if (dexFilter === 'missing' && found) continue;
-      if (dexQuery.trim()) {
-        const q = dexQuery.trim().toLowerCase();
+      if (deferredQuery.trim()) {
+        const q = deferredQuery.trim().toLowerCase();
         const match =
           zh.includes(q) ||
           String(id).includes(q) ||
@@ -64,7 +65,7 @@ export const DexTab: React.FC<Props> = ({ state, onClaimAchievement, onInspect3D
       });
     }
     return items;
-  }, [discoveredDexSet, discoveredCardSet, dexFilter, dexQuery]);
+  }, [discoveredDexSet, discoveredCardSet, dexFilter, deferredQuery]);
 
   const selectedVariants = useMemo(() => {
     if (selectedDexId === null) return [];
@@ -168,7 +169,7 @@ export const DexTab: React.FC<Props> = ({ state, onClaimAchievement, onInspect3D
               key={item.dexId}
               onClick={() => setSelectedDexId(item.dexId)}
               title="点击查看多形态工艺收集档案"
-              className={`flex cursor-pointer flex-col items-center rounded-xl border p-1.5 text-center transition hover:border-amber-400/70 hover:scale-[1.03] ${
+              className={`dex-card-item flex cursor-pointer flex-col items-center rounded-xl border p-1.5 text-center transition hover:border-amber-400/70 hover:scale-[1.03] ${
                 item.found
                   ? 'border-emerald-500/40 bg-slate-900'
                   : 'border-slate-800/80 bg-slate-950/60 opacity-65'

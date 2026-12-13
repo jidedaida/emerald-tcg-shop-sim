@@ -383,6 +383,12 @@
   animation: swipeHintFloat 1.4s ease-in-out infinite;
 }
 
+/* Off-screen layout/paint skipping for 386 Pokédex grid */
+.dex-card-item {
+  content-visibility: auto;
+  contain-intrinsic-size: 130px 210px;
+}
+
 /* Custom thin dark scrollbars */
 ::-webkit-scrollbar {
   width: 6px;

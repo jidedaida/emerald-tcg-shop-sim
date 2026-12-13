@@ -13,6 +13,7 @@ import type {
   PopTier,
   Rarity,
   SaleRecord,
+  SealedBoxLot,
   SetId,
   UpgradeState,
   VipOffer,
@@ -173,23 +174,75 @@ export function getExpeditedGradingConfig(upgrades: UpgradeState): { fee: number
   return { fee: baseFee, days: 1 };
 }
 
-/** Sealed Booster Box secondary market price: appreciates gently over days & as newer sets unlock (up to 1.6x). */
-export function getSealedBoxMarketPrice(setId: SetId, state: GameState): {
+const SET_ORDER: Record<SetId, number> = { EM1: 1, EM2: 2, EM3: 3, EM4: 4, 'EM-SP': 5 };
+
+export function countUnlockedLaterSets(setId: SetId, state: GameState): number {
+  return SET_DEFINITIONS.filter(
+    (s) => SET_ORDER[s.id] > SET_ORDER[setId] && isSetUnlocked(s.id, state)
+  ).length;
+}
+
+export function createSealedBoxLot(setId: SetId, boughtPrice: number, state: GameState): SealedBoxLot {
+  return {
+    id: `sb_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+    setId,
+    boughtDay: state.day,
+    boughtPrice,
+    unlockedLaterAtBuy: countUnlockedLaterSets(setId, state),
+  };
+}
+
+/**
+ * Sealed Booster Box secondary market price for a specific vaulted lot:
+ * - Held < 3 days: 88% dealer spread against boughtPrice (prevents same-day buy/sell exploit!)
+ * - Held >= 3 days: appreciates strictly by actual held duration (+3% per 4 held days)
+ *   + newly unlocked later sets since purchase (+8% each) + set event boost, capped at 1.60x.
+ */
+export function getSealedBoxLotMarketPrice(
+  lot: SealedBoxLot,
+  state: GameState
+): {
   price: number;
   mult: number;
+  heldDays: number;
+  isMatured: boolean;
 } {
-  const def = SET_DEFINITIONS.find((s) => s.id === setId);
-  if (!def) return { price: 127.5, mult: 1 };
-  const setOrder: Record<SetId, number> = { EM1: 1, EM2: 2, EM3: 3, EM4: 4, 'EM-SP': 5 };
-  const unlockedLaterCount = SET_DEFINITIONS.filter(
-    (s) => setOrder[s.id] > setOrder[setId] && isSetUnlocked(s.id, state)
-  ).length;
-  // +2% every 5 game days after Day 3, plus +6% per newer set unlocked, capped at 1.60x
-  const ageMult = 1 + Math.floor(Math.max(0, state.day - 3) / 5) * 0.02 + unlockedLaterCount * 0.06;
-  const eventBoost = state.activeEvent.targetSet === setId ? state.activeEvent.multiplier : 1.0;
+  const def = SET_DEFINITIONS.find((s) => s.id === lot.setId);
+  const heldDays = Math.max(0, state.day - lot.boughtDay);
+  if (!def) return { price: Math.round(lot.boughtPrice * 0.88 * 100) / 100, mult: 0.88, heldDays, isMatured: false };
+
+  if (heldDays < 3) {
+    // Immediate resale incurs a 12% dealer spread against purchase price (strictly < 100%, zero arbitrage!)
+    const price = Math.round(lot.boughtPrice * 0.88 * 100) / 100;
+    return { price, mult: 0.88, heldDays, isMatured: false };
+  }
+
+  const newlyUnlockedLater = Math.max(0, countUnlockedLaterSets(lot.setId, state) - lot.unlockedLaterAtBuy);
+  const ageMult = 1 + Math.floor((heldDays - 2) / 4) * 0.03 + newlyUnlockedLater * 0.08;
+  const eventBoost = state.activeEvent.targetSet === lot.setId ? state.activeEvent.multiplier : 1.0;
   const mult = Math.min(1.6, Math.round(ageMult * eventBoost * 100) / 100);
   const price = Math.round(def.boxPrice * mult * 100) / 100;
-  return { price, mult };
+  return { price, mult, heldDays, isMatured: true };
+}
+
+/** Convenience wrapper returning the best/oldest vaulted lot's market price for a set (or day-0 baseline). */
+export function getSealedBoxMarketPrice(
+  setId: SetId,
+  state: GameState
+): {
+  price: number;
+  mult: number;
+  heldDays: number;
+  isMatured: boolean;
+} {
+  const lots = (state.sealedBoxLots ?? []).filter((l) => l.setId === setId);
+  if (lots.length > 0) {
+    const oldest = [...lots].sort((a, b) => a.boughtDay - b.boughtDay)[0];
+    return getSealedBoxLotMarketPrice(oldest, state);
+  }
+  const def = SET_DEFINITIONS.find((s) => s.id === setId);
+  const basePrice = def?.boxPrice ?? 127.5;
+  return { price: Math.round(basePrice * 0.88 * 100) / 100, mult: 0.88, heldDays: 0, isMatured: false };
 }
 
 export function getDisplayCaseStats(state: GameState): {
@@ -1065,6 +1118,7 @@ export function createInitialState(): GameState {
     pendingGradingReveals: [],
     pendingOpening: null,
     sealedBoxes: { EM1: 0, EM2: 0, EM3: 0, EM4: 0, 'EM-SP': 0 },
+    sealedBoxLots: [],
     discoveredDex: [],
     discoveredCards: [],
     discoveredVariants: [],
@@ -1093,11 +1147,32 @@ export function createInitialState(): GameState {
 export function normalizeGameState(parsed: Partial<GameState> | null | undefined): GameState {
   const base = createInitialState();
   if (!parsed || typeof parsed.cash !== 'number' || !parsed.upgrades) return base;
+  const mergedSealed = { ...base.sealedBoxes, ...(parsed.sealedBoxes ?? {}) };
+  let sealedBoxLots: SealedBoxLot[] = Array.isArray(parsed.sealedBoxLots) ? parsed.sealedBoxLots : [];
+  // Migrate legacy sealedBoxes counts into explicit lots if sealedBoxLots was absent
+  if (!Array.isArray(parsed.sealedBoxLots)) {
+    const migrated: SealedBoxLot[] = [];
+    for (const def of SET_DEFINITIONS) {
+      const qty = mergedSealed[def.id] ?? 0;
+      for (let i = 0; i < qty; i++) {
+        migrated.push({
+          id: `sb_migrated_${def.id}_${i}`,
+          setId: def.id,
+          boughtDay: Math.max(1, (parsed.day ?? 1) - 3),
+          boughtPrice: def.boxPrice,
+          unlockedLaterAtBuy: 0,
+        });
+      }
+    }
+    sealedBoxLots = migrated;
+  }
+
   return {
     ...base,
     ...parsed,
     upgrades: { ...base.upgrades, ...parsed.upgrades },
-    sealedBoxes: { ...base.sealedBoxes, ...(parsed.sealedBoxes ?? {}) },
+    sealedBoxes: mergedSealed,
+    sealedBoxLots,
     inventory: Array.isArray(parsed.inventory) ? parsed.inventory : [],
     shelf: Array.isArray(parsed.shelf) ? parsed.shelf : [],
     gradingQueue: Array.isArray(parsed.gradingQueue) ? parsed.gradingQueue : [],

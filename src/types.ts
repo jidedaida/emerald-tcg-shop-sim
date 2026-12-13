@@ -100,6 +100,14 @@ export interface GradedRevealItem {
   rawPriceBefore: number;
 }
 
+export interface SealedBoxLot {
+  id: string;
+  setId: SetId;
+  boughtDay: number;
+  boughtPrice: number;
+  unlockedLaterAtBuy: number;
+}
+
 export interface MarketEvent {
   id: string;
   title: string;
@@ -194,6 +202,7 @@ export interface GameState {
   pendingGradingReveals: GradedRevealItem[];
   pendingOpening: PendingOpeningSession | null;
   sealedBoxes: Record<SetId, number>;
+  sealedBoxLots: SealedBoxLot[];
   discoveredDex: number[]; // Permanent Pokedex (1..386)
   discoveredCards: string[]; // Permanent CardTemplate IDs
   discoveredVariants: string[]; // Permanent `${templateId}:${finish}` keys
