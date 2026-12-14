@@ -1,18 +1,9 @@
 import React, { useEffect, useRef } from 'react';
-import * as THREE from 'three';
 import type { Finish, Rarity } from '../types';
 import { createCardSpringController, type CardSpringController } from '../utils/cardSpring';
 
 /** Official high-resolution (660x921) Pokémon TCG card back bundled locally in public/assets/ */
 export const CARD_BACK_IMAGE = './assets/card-back.jpg';
-
-export function loadOfficialCardBackTexture(anisotropy = 8, srgb = false): THREE.Texture {
-  const loader = new THREE.TextureLoader();
-  const tex = loader.load(CARD_BACK_IMAGE);
-  tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-  tex.anisotropy = anisotropy;
-  return tex;
-}
 
 export interface BackCraftStyle {
   /** Edge border color/gradient visible when fanned out in a deck */

@@ -11,13 +11,16 @@ import {
 import { packSfx } from '../utils/sfx';
 import { CardBack, getBackCraftStyle } from './CardBack';
 import { CardTile } from './CardTile';
-import { ThreeBoosterPack } from './ThreeBoosterPack';
+const ThreeBoosterPack = React.lazy(() =>
+  import('./ThreeBoosterPack').then((m) => ({ default: m.ThreeBoosterPack }))
+);
 
 interface Props {
   setId: SetId;
   packs: PackResult[];
   activeEvent: MarketEvent;
   fastMode?: boolean;
+  paused?: boolean;
   onInspect3D: (card: OwnedCard) => void;
   onFinish: (keepCards: OwnedCard[], bulkSoldCash: number) => void;
 }
@@ -113,6 +116,7 @@ export const PackOpener: React.FC<Props> = ({
   packs,
   activeEvent,
   fastMode = false,
+  paused = false,
   onInspect3D,
   onFinish,
 }) => {
@@ -334,9 +338,15 @@ export const PackOpener: React.FC<Props> = ({
 
   // Keyboard shortcuts during revealing
   useEffect(() => {
-    if (stage !== 'revealing') return;
+    if (paused || stage !== 'revealing') return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === ' ' || e.key === 'Enter') {
+      if (e.defaultPrevented || e.repeat || e.altKey || e.metaKey || e.ctrlKey) return;
+      const activate = e.key === ' ' || e.key === 'Enter';
+      if (activate && document.activeElement?.tagName === 'BUTTON') return;
+      if (e.key.toLowerCase() === 'i' && isFlipped && currentCard) {
+        e.preventDefault();
+        onInspect3D(currentCard);
+      } else if (activate || (e.key === 'ArrowRight' && !isFlipped)) {
         e.preventDefault();
         if (!isFlipped) flipCurrentCard();
         else flickCurrentCard(-480, -90);
@@ -353,7 +363,7 @@ export const PackOpener: React.FC<Props> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [stage, isFlipped, flipCurrentCard, flickCurrentCard]);
+  }, [stage, paused, isFlipped, currentCard, onInspect3D, flipCurrentCard, flickCurrentCard]);
 
   // Pointer drag/tap on the active top card in 'revealing'
   const onCardPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -425,28 +435,6 @@ export const PackOpener: React.FC<Props> = ({
   const hoveredFanCraft = hoveredFanCard
     ? getBackCraftStyle(CATALOG.byId[hoveredFanCard.templateId].rarity, hoveredFanCard.finish)
     : null;
-
-  // Keyboard flip / next / inspect shortcuts during card reveal
-  useEffect(() => {
-    if (stage !== 'revealing') return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === ' ' || e.key === 'Enter' || e.key === 'ArrowRight') {
-        // Avoid double-triggering if user explicitly focused a button and hit Enter/Space
-        if (document.activeElement?.tagName === 'BUTTON' && e.key !== 'ArrowRight') return;
-        e.preventDefault();
-        if (!isFlipped) {
-          flipCurrentCard();
-        } else {
-          flickCurrentCard(-480, -90);
-        }
-      } else if (e.key.toLowerCase() === 'i' && isFlipped && currentCard) {
-        e.preventDefault();
-        onInspect3D(currentCard);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [stage, isFlipped, currentCard, onInspect3D]);
 
   return (
     <div
@@ -535,19 +523,26 @@ export const PackOpener: React.FC<Props> = ({
             STAGE 1: HIGH-POLY 3D THREE.JS PILLOW-POUCH BOOSTER PACK
            ============================================================ */}
         {stage === 'sealed' && (
-          <ThreeBoosterPack
-            setDef={setDef}
-            isBox={isBox}
-            packCount={packs.length}
-            hasJackpot={packHasJackpot || hasGodPack}
-            onTearComplete={() => {
-              setFanSpread(0);
-              setHoveredFanIdx(null);
-              setCardIdx(0);
-              setIsFlipped(false);
-              setStage('fan_peek'); // Emerges FACE-DOWN at 0% spread ready for slow fan-splay or fast open!
-            }}
-          />
+          <React.Suspense fallback={
+            <div role="status" className="grid min-h-48 place-content-center gap-3 text-center text-sm">
+              正在加载 3D 撕包动画…
+              <button className="text-emerald-300 underline" onClick={() => setStage('fan_peek')}>跳过动画，直接翻牌</button>
+            </div>
+          }>
+            <ThreeBoosterPack
+              setDef={setDef}
+              isBox={isBox}
+              packCount={packs.length}
+              hasJackpot={packHasJackpot || hasGodPack}
+              onTearComplete={() => {
+                setFanSpread(0);
+                setHoveredFanIdx(null);
+                setCardIdx(0);
+                setIsFlipped(false);
+                setStage('fan_peek'); // Emerges FACE-DOWN at 0% spread ready for slow fan-splay or fast open!
+              }}
+            />
+          </React.Suspense>
         )}
 
         {/* ============================================================
@@ -906,6 +901,7 @@ export const PackOpener: React.FC<Props> = ({
                     <CardTile
                       key={c.uid}
                       card={tpl}
+                      compact={isBox && fastMode}
                       finish={c.finish}
                       grade={c.grade}
                       price={getCardMarketPrice(c, activeEvent)}

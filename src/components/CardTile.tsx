@@ -154,12 +154,16 @@ export const CardTile: React.FC<Props> = React.memo(({
             </div>
           )}
 
-          {/* Scheme B Multi-Layer Optical Foil, Reverse-Clipped Finish, and Pointer Glare */}
-          <div className="ptcg-card__shine" />
-          <div className="ptcg-card__finish" />
-          <div className="ptcg-card__glare" />
+          {/* Compact studio previews already include the foil treatment. */}
+          {!(compact && card.holoStudio) && (
+            <>
+              <div className="ptcg-card__shine" />
+              <div className="ptcg-card__finish" />
+              <div className="ptcg-card__glare" />
+            </>
+          )}
 
-          {/* Top HUD: Rarity & Finish Glass Pill + MIT Vector Element Type Badge */}
+          {/* Top HUD: Rarity & Finish Glass Pill */}
           <div className="pointer-events-none absolute top-1.5 right-1.5 left-1.5 z-10 flex items-start justify-between gap-1">
             <div className="flex flex-wrap items-center gap-1">
               <span
@@ -184,21 +188,6 @@ export const CardTile: React.FC<Props> = React.memo(({
                 </span>
               )}
             </div>
-
-            {card.dexId > 0 && (
-              <span
-                className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-white/45 p-1 shadow-md"
-                style={{ backgroundColor: typeMeta.color }}
-                title={`${typeMeta.zh}属性`}
-              >
-                <img
-                  src={typeMeta.svg}
-                  alt={typeMeta.zh}
-                  draggable={false}
-                  className="h-full w-full object-contain brightness-0 invert"
-                />
-              </span>
-            )}
           </div>
 
           {typeof countBadge === 'number' && countBadge > 1 && (

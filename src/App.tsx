@@ -13,9 +13,10 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { CATALOG, SET_DEFINITIONS } from './data/catalog';
+import { ACTIVE_DEX_COUNT, CATALOG, SET_DEFINITIONS } from './data/catalog';
 import {
   ACHIEVEMENTS,
+  acceptVipOffer,
   createInitialState,
   createSealedBoxLot,
   exportGameStateJson,
@@ -34,7 +35,6 @@ import {
   loadGameState,
   openBoosterBox,
   openLoosePack,
-  saveGameState,
   SHOP_LEVEL_THRESHOLDS,
   SHOP_TITLES,
   simulateShopDay,
@@ -42,11 +42,6 @@ import {
 import type { CardTemplate, Finish, GameState, GradeRank, OwnedCard, SetId } from './types';
 import { GradingRevealModal } from './components/GradingRevealModal';
 import { PacksTab } from './components/tabs/PacksTab';
-import { ShopTab } from './components/tabs/ShopTab';
-import { InventoryTab } from './components/tabs/InventoryTab';
-import { GradingTab } from './components/tabs/GradingTab';
-import { DexTab } from './components/tabs/DexTab';
-import { UpgradesTab } from './components/tabs/UpgradesTab';
 import {
   ConfirmResetModal,
   ConsolePromptBar,
@@ -57,8 +52,17 @@ import {
 } from './components/GameHudOverlays';
 import { useUiSettings } from './hooks/useUiSettings';
 import { useGameInput } from './hooks/useGameInput';
+import { useGameSave } from './hooks/useGameSave';
+import { SaveRecovery, downloadSave } from './components/SaveRecovery';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { FocusLayer } from './components/FocusLayer';
 import { packSfx } from './utils/sfx';
 
+const ShopTab = lazy(() => import('./components/tabs/ShopTab').then((m) => ({ default: m.ShopTab })));
+const InventoryTab = lazy(() => import('./components/tabs/InventoryTab').then((m) => ({ default: m.InventoryTab })));
+const GradingTab = lazy(() => import('./components/tabs/GradingTab').then((m) => ({ default: m.GradingTab })));
+const DexTab = lazy(() => import('./components/tabs/DexTab').then((m) => ({ default: m.DexTab })));
+const UpgradesTab = lazy(() => import('./components/tabs/UpgradesTab').then((m) => ({ default: m.UpgradesTab })));
 const HoloCard3DViewer = lazy(() => import('./components/HoloCard3DViewer'));
 const PackOpener = lazy(() => import('./components/PackOpener'));
 
@@ -71,11 +75,29 @@ interface CashDeltaPop {
 }
 
 export default function App() {
-  const [state, setState] = useState<GameState>(() => loadGameState());
+  const [loaded, setLoaded] = useState(loadGameState);
+  if (!loaded.ok) {
+    return <SaveRecovery failure={loaded} onRestore={(state) => setLoaded({ ok: true, state })} />;
+  }
+  return <Game initial={loaded.state} />;
+}
+
+function Game({ initial }: { initial: GameState }) {
+  const { state, setState, saveFailed, retrySave } = useGameSave(initial);
+  // Start the renderer alongside the opener, but only for a paid, animated session.
+  // The lazy component handles a rejected chunk via the local recovery boundary.
+  useEffect(() => {
+    const session = state.pendingOpening;
+    if (session && !(session.fastMode && session.packs.length > 1)) {
+      void import('./components/ThreeBoosterPack').catch(() => {});
+    }
+  }, [state.pendingOpening]);
+
   const [tab, setTab] = useState<TabKey>('packs');
   const [notices, setNotices] = useState<NoticeItem[]>([]);
   const [noticeHistory, setNoticeHistory] = useState<NoticeItem[]>([]);
   const noticeIdRef = useRef(1);
+  const activeNotices = useRef<NoticeItem[]>([]);
   const noticeTimersRef = useRef<Map<number, number>>(new Map());
 
   const [showHudSettings, setShowHudSettings] = useState(false);
@@ -99,7 +121,8 @@ export default function App() {
       window.clearTimeout(timer);
       noticeTimersRef.current.delete(id);
     }
-    setNotices((prev) => prev.filter((n) => n.id !== id));
+    activeNotices.current = activeNotices.current.filter((n) => n.id !== id);
+    setNotices(activeNotices.current);
   }, []);
 
   const showToast = useCallback(
@@ -117,48 +140,20 @@ export default function App() {
         now.getSeconds()
       ).padStart(2, '0')}`;
 
-      let activeId = 0;
-      setNotices((prev) => {
-        const existing = prev.find((n) => n.message === msg);
-        if (existing) {
-          activeId = existing.id;
-          return prev.map((n) =>
-            n.id === existing.id ? { ...n, count: (n.count ?? 1) + 1, timestamp } : n
-          );
-        }
-        const id = noticeIdRef.current++;
-        activeId = id;
-        const item: NoticeItem = { id, message: msg, tone: inferredTone, timestamp };
-        // Keep max 3 visible notifications simultaneously
-        const next = [...prev, item];
-        if (next.length > 3) {
-          const evicted = next.shift()!;
-          const oldTimer = noticeTimersRef.current.get(evicted.id);
-          if (oldTimer !== undefined) {
-            window.clearTimeout(oldTimer);
-            noticeTimersRef.current.delete(evicted.id);
-          }
-        }
-        return next;
-      });
-
-      setNoticeHistory((prev) => {
-        const id = activeId || noticeIdRef.current++;
-        return [{ id, message: msg, tone: inferredTone, timestamp }, ...prev].slice(0, 24);
-      });
-
-      if (activeId) {
-        const existingTimer = noticeTimersRef.current.get(activeId);
-        if (existingTimer !== undefined) window.clearTimeout(existingTimer);
-        const duration = inferredTone === 'critical' ? 5200 : inferredTone === 'warning' ? 4200 : 3400;
-        const timerId = window.setTimeout(() => {
-          noticeTimersRef.current.delete(activeId);
-          setNotices((prev) => prev.filter((n) => n.id !== activeId));
-        }, duration);
-        noticeTimersRef.current.set(activeId, timerId);
-      }
+      const existing = activeNotices.current.find((n) => n.message === msg);
+      const id = existing?.id ?? noticeIdRef.current++;
+      const item: NoticeItem = { id, message: msg, tone: inferredTone, timestamp };
+      if (existing) item.count = (existing.count ?? 1) + 1;
+      const next = [...activeNotices.current.filter((n) => n.id !== id), item];
+      if (next.length > 3) dismissNotice(next.shift()!.id);
+      activeNotices.current = next;
+      setNotices(next);
+      setNoticeHistory((prev) => [item, ...prev].slice(0, 24));
+      window.clearTimeout(noticeTimersRef.current.get(id));
+      const duration = inferredTone === 'critical' ? 5200 : inferredTone === 'warning' ? 4200 : 3400;
+      noticeTimersRef.current.set(id, window.setTimeout(() => dismissNotice(id), duration));
     },
-    []
+    [dismissNotice]
   );
 
   useEffect(() => {
@@ -181,17 +176,6 @@ export default function App() {
     }, 1100);
     return () => window.clearTimeout(t);
   }, [state.cash]);
-
-  // Debounced auto-save to localStorage (avoids blocking UI on rapid slider drags)
-  useEffect(() => {
-    const id = window.setTimeout(() => {
-      const res = saveGameState(state);
-      if (!res.ok) {
-        showToast(`存档写入失败（${res.error ?? '空间不足'}），建议导出 JSON 备份或清理多余普通卡`, 'critical');
-      }
-    }, 180);
-    return () => window.clearTimeout(id);
-  }, [state, showToast]);
 
   const shopLv = getShopLevel(state.repXp);
   const prevLvXp = SHOP_LEVEL_THRESHOLDS[Math.max(0, shopLv - 1)] ?? 0;
@@ -236,6 +220,7 @@ export default function App() {
   // ACTIONS
   // ==========================================
   const handleBuyLoosePack = (setId: SetId) => {
+    if (state.pendingOpening) return;
     const def = SET_DEFINITIONS.find((s) => s.id === setId)!;
     if (state.cash < def.packPrice) {
       showToast(`资金不足！需要 $${def.packPrice.toFixed(2)}`);
@@ -252,6 +237,7 @@ export default function App() {
   };
 
   const handleBuyBox = (setId: SetId) => {
+    if (state.pendingOpening) return;
     const def = SET_DEFINITIONS.find((s) => s.id === setId)!;
     const cost = Math.round(def.boxPrice * (1 - wholesaleDiscount) * 100) / 100;
     if (state.cash < cost) {
@@ -270,6 +256,7 @@ export default function App() {
   };
 
   const handleBuySealedBox = (setId: SetId) => {
+    if (state.pendingOpening) return;
     const def = SET_DEFINITIONS.find((s) => s.id === setId)!;
     const cost = Math.round(def.boxPrice * (1 - wholesaleDiscount) * 100) / 100;
     if (state.cash < cost) {
@@ -290,6 +277,7 @@ export default function App() {
   };
 
   const handleRipSealedBox = (setId: SetId) => {
+    if (state.pendingOpening) return;
     const lots = (state.sealedBoxLots ?? []).filter((l) => l.setId === setId);
     if (lots.length === 0) return;
     // Rip newest lot first so older appreciating lots keep maturing!
@@ -310,6 +298,7 @@ export default function App() {
   };
 
   const handleSellSealedBox = (setId: SetId) => {
+    if (state.pendingOpening) return;
     const lots = (state.sealedBoxLots ?? []).filter((l) => l.setId === setId);
     if (lots.length === 0) return;
     // Sell oldest (most matured) lot first!
@@ -339,7 +328,8 @@ export default function App() {
     const session = state.pendingOpening;
     if (!session) return;
     const allPulled = session.packs.flatMap((p) => p.cards);
-    setState((prev) => {
+    const settled = setState((prev) => {
+      if (prev.pendingOpening !== session) return prev;
       const dexSet = new Set(prev.discoveredDex);
       const cardSet = new Set(prev.discoveredCards);
       const variantSet = new Set(prev.discoveredVariants ?? []);
@@ -365,6 +355,7 @@ export default function App() {
         pendingOpening: null,
       };
     });
+    if (!settled) return;
     showToast(
       bulkSoldCash > 0
         ? `入库 ${keepCards.length} 张卡，Bulk 快卖回血 +$${bulkSoldCash.toFixed(2)}！`
@@ -400,7 +391,7 @@ export default function App() {
     setState((prev) => ({
       ...prev,
       shelf: prev.shelf.map((s) => (s.cardUid === uid ? { ...s, priceRatio: ratio } : s)),
-    }));
+    }), 'price');
   };
 
   const handleQuickListTopCards = () => {
@@ -548,6 +539,7 @@ export default function App() {
   };
 
   const handleAdvanceDay = () => {
+    if (state.pendingOpening || state.pendingGradingReveals.length) return;
     const next = simulateShopDay(state);
     setState(next);
     const sum = next.lastDaySummary!;
@@ -570,22 +562,15 @@ export default function App() {
   const handleAcceptVipOffer = () => {
     const offer = state.pendingVipOffer;
     if (!offer) return;
+    const next = acceptVipOffer(state);
+    if (!setState(next) || next.inventory === state.inventory) return;
     packSfx.playCoinGain();
-    setState((prev) => ({
-      ...prev,
-      cash: Math.round((prev.cash + offer.offerPrice) * 100) / 100,
-      totalRevenue: Math.round((prev.totalRevenue + offer.offerPrice) * 100) / 100,
-      repXp: prev.repXp + 35,
-      inventory: prev.inventory.filter((c) => c.uid !== offer.cardUid),
-      shelf: prev.shelf.filter((s) => s.cardUid !== offer.cardUid),
-      pendingVipOffer: null,
-    }));
     showToast(`VIP 买断成交！+$${offer.offerPrice.toFixed(2)}，声望 +35！`, 'success');
   };
 
   const handleClaimAchievement = (achId: string) => {
     const def = ACHIEVEMENTS.find((a) => a.id === achId);
-    if (!def || state.claimedAchievements.includes(achId)) return;
+    if (!def || state.claimedAchievements.includes(achId) || !def.check(state)) return;
     packSfx.playCoinGain();
     setState((prev) => ({
       ...prev,
@@ -618,14 +603,7 @@ export default function App() {
 
   const handleExportSave = () => {
     packSfx.playUiConfirm();
-    const json = exportGameStateJson(state);
-    const blob = new Blob([json], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `emerald-tcg-save-day${state.day}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadSave(exportGameStateJson(state), `emerald-tcg-save-day${state.day}.json`);
     showToast(`已导出 Day ${state.day} 存档备份！`, 'success');
   };
 
@@ -637,7 +615,10 @@ export default function App() {
       return;
     }
     packSfx.playUiConfirm();
-    setState(res.state);
+    if (!setState(res.state)) {
+      showToast('导入期间游戏进度已变化，请重新选择存档', 'warning');
+      return;
+    }
     showToast(`成功恢复存档（Day ${res.state.day} · 资金 $${res.state.cash.toFixed(2)}）！`, 'success');
   };
 
@@ -689,6 +670,7 @@ export default function App() {
       }
     },
     onToggleSettings: () => {
+      if (hasBlockingOverlay && !showHudSettings) return;
       setShowHudSettings((prev) => {
         if (prev) packSfx.playUiBack();
         else packSfx.playUiTick();
@@ -700,12 +682,19 @@ export default function App() {
     hasBlockingOverlay,
   });
 
-  const showOnboarding = state.day === 1 && state.totalPacksOpened === 0;
+  const showOnboarding = tab === 'packs' && state.day === 1 && state.totalPacksOpened === 0;
 
   return (
     <div className={`min-h-screen bg-slate-950 text-slate-100 ${settings.showPromptBar ? 'pb-16 sm:pb-24' : 'pb-16'}`}>
+      {saveFailed && (
+        <div role="alert" className="fixed inset-x-0 top-0 z-[100] bg-rose-950 p-3 text-center text-sm text-white">
+          存档写入失败，最新进度仅在本页，刷新前请备份。
+          <button className="mx-3 underline" onClick={handleExportSave}>导出 JSON</button>
+          <button className="underline" onClick={retrySave}>重试保存</button>
+        </div>
+      )}
       {/* Top Sticky Console-Grade HUD Header */}
-      <header className="hud-safe-top sticky top-0 z-30 border-b border-slate-800/90 bg-slate-950/92 backdrop-blur-md">
+      <header inert={hasBlockingOverlay} className="hud-safe-top sticky top-0 z-30 border-b border-slate-800/90 bg-slate-950/92 backdrop-blur-md">
         <div className="hud-safe-x mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 py-2.5">
           {/* Brand + Shop Level & Rep Gauge */}
           <div className="flex items-center gap-3">
@@ -741,7 +730,7 @@ export default function App() {
                 </div>
                 <span className="hidden sm:inline text-slate-500">·</span>
                 <span className="hidden sm:inline font-mono text-xs text-slate-300">
-                  图鉴 <strong className="text-emerald-300">{state.discoveredDex.length}</strong>/386
+                  图鉴 <strong className="text-emerald-300">{state.discoveredDex.length}</strong>/{ACTIVE_DEX_COUNT}
                 </span>
               </div>
             </div>
@@ -774,7 +763,7 @@ export default function App() {
               className="flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-400 to-teal-300 px-4 py-2 text-sm font-black text-slate-950 shadow-lg shadow-emerald-500/20 hover:brightness-110 active:scale-[0.98] transition"
             >
               <Play className="h-4 w-4 fill-current" />
-              <span>开店营业 · Day {state.day + 1}</span>
+              <span>开店营业<span className="hidden sm:inline"> · Day {state.day + 1}</span></span>
             </button>
 
             <button
@@ -810,8 +799,8 @@ export default function App() {
           <div className="hud-safe-x mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 py-1.5 text-xs">
             <div className="flex items-center gap-2">
               <TrendingUp className="h-4 w-4 text-amber-400 shrink-0" />
-              <span className="font-black text-amber-300">
-                ◆ 行情风向 (至 Day {state.activeEvent.endDay})：
+              <span className="shrink-0 font-black text-amber-300">
+                <span className="hidden sm:inline">◆ 行情风向 </span>至 Day {state.activeEvent.endDay}：
               </span>
               <span className="font-medium text-slate-100">
                 {state.activeEvent.title} — {state.activeEvent.description}
@@ -837,7 +826,7 @@ export default function App() {
               ['shop', `货架展柜 ${state.shelf.length}/${shelfCap}`, Store, 2],
               ['inventory', `卡册库存 ${state.inventory.length}`, Layers, 3],
               ['grading', `评级中心 ${state.gradingQueue.length}`, ShieldCheck, 4],
-              ['dex', '386 图鉴', BookOpen, 5],
+              ['dex', '全国图鉴', BookOpen, 5],
               ['upgrades', '店铺升级', Award, 6],
             ] as const
           ).map(([key, label, Icon, num]) => {
@@ -891,101 +880,111 @@ export default function App() {
       />
 
       {/* Main Content (Safe-zone aligned) */}
-      <main className="hud-safe-x mx-auto max-w-7xl pt-5">
+      <main inert={hasBlockingOverlay} className="hud-safe-x mx-auto max-w-7xl pt-5">
         {showOnboarding && (
           <div className="mb-5 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-400/40 bg-emerald-950/35 px-4 py-3 text-sm text-emerald-100">
-            <span>
+            <span className="sm:hidden">新手开店：买 EM1 散包 → 上架高价卡 → 开店营业</span>
+            <span className="hidden sm:inline">
               <strong className="text-emerald-300">◆ 新手开店 3 步指南：</strong>① 在下方购入{' '}
               <code className="rounded bg-slate-900 px-1.5 py-0.5 text-amber-300">EM1 散包或整盒</code> 体验 3D 撕包与搓边 → ② 去【货架展柜】一键上架高价卡 → ③ 点击右上角「开店营业」赚取第一桶金！
             </span>
           </div>
         )}
 
-        {tab === 'packs' && (
-          <PacksTab
-            state={state}
-            flagshipHoloTemplates={flagshipHoloTemplates}
-            wholesaleDiscount={wholesaleDiscount}
-            onInspect3D={setInspectTarget}
-            onBuyLoosePack={handleBuyLoosePack}
-            onBuyBox={handleBuyBox}
-            onBuySealedBox={handleBuySealedBox}
-            onRipSealedBox={handleRipSealedBox}
-            onSellSealedBox={handleSellSealedBox}
-          />
-        )}
+        <ErrorBoundary key={tab} fallback={
+          <div role="alert" className="p-5 text-center">
+            此页面未能加载，请检查网络后刷新。
+            <button className="ml-2 text-emerald-300 underline" onClick={() => setTab('packs')}>返回卡包</button>
+          </div>
+        }>
+          <Suspense fallback={<p role="status" className="p-5 text-center text-emerald-300">正在加载页面…</p>}>
+            {tab === 'packs' && (
+              <PacksTab
+                state={state}
+                flagshipHoloTemplates={flagshipHoloTemplates}
+                wholesaleDiscount={wholesaleDiscount}
+                onInspect3D={setInspectTarget}
+                onBuyLoosePack={handleBuyLoosePack}
+                onBuyBox={handleBuyBox}
+                onBuySealedBox={handleBuySealedBox}
+                onRipSealedBox={handleRipSealedBox}
+                onSellSealedBox={handleSellSealedBox}
+              />
+            )}
 
-        {tab === 'shop' && (
-          <ShopTab
-            state={state}
-            shopLv={shopLv}
-            shelfCap={shelfCap}
-            displayCap={displayCap}
-            displayStats={displayStats}
-            cardByUid={cardByUid}
-            onInspect3D={setInspectTarget}
-            onAcceptVipOffer={handleAcceptVipOffer}
-            onDeclineVipOffer={() => {
-              packSfx.playUiBack();
-              setState((prev) => ({ ...prev, pendingVipOffer: null }));
-            }}
-            onQuickListTopCards={handleQuickListTopCards}
-            onSmartPriceAll={handleSmartPriceAll}
-            onUpdateShelfPrice={handleUpdateShelfPrice}
-            onUnlist={handleUnlist}
-            onToggleDisplayCase={handleToggleDisplayCase}
-          />
-        )}
+            {tab === 'shop' && (
+              <ShopTab
+                state={state}
+                shopLv={shopLv}
+                shelfCap={shelfCap}
+                displayCap={displayCap}
+                displayStats={displayStats}
+                cardByUid={cardByUid}
+                onInspect3D={setInspectTarget}
+                onAcceptVipOffer={handleAcceptVipOffer}
+                onDeclineVipOffer={() => {
+                  packSfx.playUiBack();
+                  setState((prev) => ({ ...prev, pendingVipOffer: null }));
+                }}
+                onQuickListTopCards={handleQuickListTopCards}
+                onSmartPriceAll={handleSmartPriceAll}
+                onUpdateShelfPrice={handleUpdateShelfPrice}
+                onUnlist={handleUnlist}
+                onToggleDisplayCase={handleToggleDisplayCase}
+              />
+            )}
 
-        {tab === 'inventory' && (
-          <InventoryTab
-            state={state}
-            listedUidSet={listedUidSet}
-            gradingFee={gradingCfg.fee}
-            onInspect3D={setInspectTarget}
-            onListOnShelf={handleListOnShelf}
-            onUnlist={handleUnlist}
-            onQuickSellCard={handleQuickSellCard}
-            onToggleDisplayCase={handleToggleDisplayCase}
-            onSubmitGrading={handleSubmitGrading}
-            onBulkClearCommons={handleBulkClearCommons}
-          />
-        )}
+            {tab === 'inventory' && (
+              <InventoryTab
+                state={state}
+                listedUidSet={listedUidSet}
+                gradingFee={gradingCfg.fee}
+                onInspect3D={setInspectTarget}
+                onListOnShelf={handleListOnShelf}
+                onUnlist={handleUnlist}
+                onQuickSellCard={handleQuickSellCard}
+                onToggleDisplayCase={handleToggleDisplayCase}
+                onSubmitGrading={handleSubmitGrading}
+                onBulkClearCommons={handleBulkClearCommons}
+              />
+            )}
 
-        {tab === 'grading' && (
-          <GradingTab
-            state={state}
-            listedUidSet={listedUidSet}
-            onInspect3D={setInspectTarget}
-            onSubmitGrading={handleSubmitGrading}
-          />
-        )}
+            {tab === 'grading' && (
+              <GradingTab
+                state={state}
+                listedUidSet={listedUidSet}
+                onInspect3D={setInspectTarget}
+                onSubmitGrading={handleSubmitGrading}
+              />
+            )}
 
-        {tab === 'dex' && (
-          <DexTab
-            state={state}
-            onClaimAchievement={handleClaimAchievement}
-            onInspect3D={setInspectTarget}
-          />
-        )}
+            {tab === 'dex' && (
+              <DexTab
+                state={state}
+                onClaimAchievement={handleClaimAchievement}
+                onInspect3D={setInspectTarget}
+              />
+            )}
 
-        {tab === 'upgrades' && (
-          <UpgradesTab
-            state={state}
-            shelfCap={shelfCap}
-            displayCap={displayCap}
-            wholesaleDiscount={wholesaleDiscount}
-            gradingCfg={gradingCfg}
-            onBuyUpgrade={buyUpgrade}
-            onExportSave={handleExportSave}
-            onImportSave={handleImportSave}
-            onResetSave={handleResetSave}
-          />
-        )}
+            {tab === 'upgrades' && (
+              <UpgradesTab
+                state={state}
+                shelfCap={shelfCap}
+                displayCap={displayCap}
+                wholesaleDiscount={wholesaleDiscount}
+                gradingCfg={gradingCfg}
+                onBuyUpgrade={buyUpgrade}
+                onExportSave={handleExportSave}
+                onImportSave={handleImportSave}
+                onResetSave={handleResetSave}
+              />
+            )}
+          </Suspense>
+        </ErrorBoundary>
       </main>
 
       {/* Dynamic Input Prompt Bar (Adapts to Keyboard / Switch / Xbox / PS / Touch) */}
-      {settings.showPromptBar && (
+      {settings.showPromptBar && !hasBlockingOverlay && (
         <ConsolePromptBar
           prompts={prompts}
           hasOverlay={hasBlockingOverlay}
@@ -1000,65 +999,42 @@ export default function App() {
 
       {/* HUD & Accessibility Options Modal */}
       {showHudSettings && (
-        <HudSettingsModal
-          settings={settings}
-          history={noticeHistory}
-          prompts={prompts}
-          onUpdate={updateSettings}
-          onToggleMute={toggleMute}
-          onClose={() => {
-            packSfx.playUiBack();
-            setShowHudSettings(false);
-          }}
-        />
+        <FocusLayer>
+          <HudSettingsModal
+            settings={settings}
+            history={noticeHistory}
+            prompts={prompts}
+            onUpdate={updateSettings}
+            onToggleMute={toggleMute}
+            onClose={() => {
+              packSfx.playUiBack();
+              setShowHudSettings(false);
+            }}
+          />
+        </FocusLayer>
       )}
 
       {/* Hold-to-Confirm Safe Save Reset Dialog */}
       {showResetConfirm && (
-        <ConfirmResetModal
-          day={state.day}
-          cash={state.cash}
-          onConfirm={handleConfirmReset}
-          onCancel={() => {
-            packSfx.playUiBack();
-            setShowResetConfirm(false);
-          }}
-        />
+        <FocusLayer>
+          <ConfirmResetModal
+            day={state.day}
+            cash={state.cash}
+            onConfirm={handleConfirmReset}
+            onCancel={() => {
+              packSfx.playUiBack();
+              setShowResetConfirm(false);
+            }}
+          />
+        </FocusLayer>
       )}
 
       {/* Morning Grading Parcel Unboxing Ceremony Modal */}
       {state.pendingGradingReveals.length > 0 && !state.pendingOpening && (
-        <GradingRevealModal
-          items={state.pendingGradingReveals}
-          activeEvent={state.activeEvent}
-          onInspect3D={(owned) =>
-            setInspectTarget({
-              card: CATALOG.byId[owned.templateId],
-              finish: owned.finish,
-              grade: owned.grade,
-            })
-          }
-          onClose={() => {
-            packSfx.playUiBack();
-            setState((prev) => ({ ...prev, pendingGradingReveals: [] }));
-          }}
-        />
-      )}
-
-      {/* Lazy-Loaded Pack Opener Overlay (persisted in state.pendingOpening so refresh never loses cards!) */}
-      {state.pendingOpening && (
-        <Suspense
-          fallback={
-            <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/90 text-sm font-bold tracking-widest text-emerald-300 backdrop-blur">
-              正在准备 3D 铝箔拆包台...
-            </div>
-          }
-        >
-          <PackOpener
-            setId={state.pendingOpening.setId}
-            packs={state.pendingOpening.packs}
+        <FocusLayer inactive={!!inspectTarget}>
+          <GradingRevealModal
+            items={state.pendingGradingReveals}
             activeEvent={state.activeEvent}
-            fastMode={state.pendingOpening.fastMode}
             onInspect3D={(owned) =>
               setInspectTarget({
                 card: CATALOG.byId[owned.templateId],
@@ -1066,30 +1042,81 @@ export default function App() {
                 grade: owned.grade,
               })
             }
-            onFinish={handleFinishOpening}
+            onClose={() => {
+              packSfx.playUiBack();
+              setState((prev) => ({ ...prev, pendingGradingReveals: [] }));
+            }}
           />
-        </Suspense>
+        </FocusLayer>
+      )}
+
+      {/* Lazy-Loaded Pack Opener Overlay (persisted in state.pendingOpening so refresh never loses cards!) */}
+      {state.pendingOpening && (
+        <FocusLayer inactive={!!inspectTarget}>
+          <ErrorBoundary fallback={
+            <div role="dialog" className="fixed inset-0 z-40 grid place-content-center gap-4 bg-slate-950 p-5 text-center">
+              <p>拆包台加载失败，本次抽取结果已保留。</p>
+              <button className="rounded-lg bg-emerald-700 p-3" onClick={() => {
+                const session = state.pendingOpening;
+                if (session) handleFinishOpening(session.packs.flatMap((p) => p.cards), 0);
+              }}>跳过动画，全部入库</button>
+            </div>
+          }>
+            <Suspense
+              fallback={
+                <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/90 text-sm font-bold tracking-widest text-emerald-300 backdrop-blur">
+                  正在准备拆包台…
+                </div>
+              }
+            >
+              <PackOpener
+                setId={state.pendingOpening.setId}
+                packs={state.pendingOpening.packs}
+                activeEvent={state.activeEvent}
+                fastMode={state.pendingOpening.fastMode}
+                paused={!!inspectTarget}
+                onInspect3D={(owned) =>
+                  setInspectTarget({
+                    card: CATALOG.byId[owned.templateId],
+                    finish: owned.finish,
+                    grade: owned.grade,
+                  })
+                }
+                onFinish={handleFinishOpening}
+              />
+            </Suspense>
+          </ErrorBoundary>
+        </FocusLayer>
       )}
 
       {/* Lazy-Loaded 3D Holo Card Studio Viewer Modal */}
       {inspectTarget && (
-        <Suspense
-          fallback={
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/90 text-sm font-bold tracking-widest text-amber-300 backdrop-blur">
-              正在加载 360° 全息鉴赏室...
+        <FocusLayer>
+          <ErrorBoundary fallback={
+            <div role="alert" className="fixed inset-0 z-50 grid place-content-center gap-4 bg-slate-950 p-5 text-center">
+              鉴赏室未能加载，请检查网络或浏览器的 3D 支持。
+              <button className="text-emerald-300 underline" onClick={() => setInspectTarget(null)}>返回游戏</button>
             </div>
-          }
-        >
-          <HoloCard3DViewer
-            card={inspectTarget.card}
-            finish={inspectTarget.finish}
-            grade={inspectTarget.grade}
-            onClose={() => {
-              packSfx.playUiBack();
-              setInspectTarget(null);
-            }}
-          />
-        </Suspense>
+          }>
+            <Suspense
+              fallback={
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/90 text-sm font-bold tracking-widest text-amber-300 backdrop-blur">
+                  正在加载 360° 全息鉴赏室...
+                </div>
+              }
+            >
+              <HoloCard3DViewer
+                card={inspectTarget.card}
+                finish={inspectTarget.finish}
+                grade={inspectTarget.grade}
+                onClose={() => {
+                  packSfx.playUiBack();
+                  setInspectTarget(null);
+                }}
+              />
+            </Suspense>
+          </ErrorBoundary>
+        </FocusLayer>
       )}
     </div>
   );

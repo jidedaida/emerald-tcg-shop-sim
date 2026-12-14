@@ -1,7 +1,7 @@
 import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, Eye, Search, X } from 'lucide-react';
 import type { CardTemplate, Finish, GameState, GradeRank } from '../../types';
-import { ACTIVE_DEX_COUNT, CATALOG, DEFERRED_POKEMON, tcgdexImg } from '../../data/catalog';
+import { ACTIVE_DEX_COUNT, ACTIVE_DEX_IDS, CATALOG, DEFERRED_POKEMON, MEGA_DEX_SET, tcgdexImg } from '../../data/catalog';
 import { ZH_POKEMON_NAMES } from '../../data/zhNames';
 import { ACHIEVEMENTS, FINISH_LABELS, RARITY_LABELS, RARITY_ORDER } from '../../engine/economy';
 import { packSfx } from '../../utils/sfx';
@@ -16,7 +16,7 @@ interface Props {
 export const DexTab: React.FC<Props> = ({ state, onClaimAchievement, onInspect3D }) => {
   const [dexQuery, setDexQuery] = useState('');
   const deferredQuery = useDeferredValue(dexQuery);
-  const [dexFilter, setDexFilter] = useState<'all' | 'hoenn' | 'found' | 'missing'>('all');
+  const [dexFilter, setDexFilter] = useState<'all' | 'hoenn' | 'kalos' | 'mega' | 'found' | 'missing'>('all');
   const [selectedDexId, setSelectedDexId] = useState<number | null>(null);
 
   useEffect(() => {
@@ -48,11 +48,13 @@ export const DexTab: React.FC<Props> = ({ state, onClaimAchievement, onInspect3D
   const dexList = useMemo(() => {
     const deferredMap = new Map(DEFERRED_POKEMON.map((d) => [d.dexId, d.reason]));
     const items = [];
-    for (let id = 1; id <= 386; id++) {
+    for (const id of ACTIVE_DEX_IDS) {
       const zh = ZH_POKEMON_NAMES[id] || `#${id}`;
       const p = CATALOG.pokemonByDex[id];
       const found = discoveredDexSet.has(id);
-      if (dexFilter === 'hoenn' && id < 252) continue;
+      if (dexFilter === 'hoenn' && (id < 252 || id > 386)) continue;
+      if (dexFilter === 'kalos' && (id < 650 || id > 721)) continue;
+      if (dexFilter === 'mega' && !MEGA_DEX_SET.has(id)) continue;
       if (dexFilter === 'found' && !found) continue;
       if (dexFilter === 'missing' && found) continue;
       if (deferredQuery.trim()) {
@@ -73,6 +75,7 @@ export const DexTab: React.FC<Props> = ({ state, onClaimAchievement, onInspect3D
         baseRarity: p?.baseRarity ?? 'C',
         image: p?.image ?? '',
         found,
+        hasMega: MEGA_DEX_SET.has(id),
         variantTotal: variants.length,
         variantUnlocked: unlockedVariants,
         deferredReason: deferredMap.get(id),
@@ -139,11 +142,11 @@ export const DexTab: React.FC<Props> = ({ state, onClaimAchievement, onInspect3D
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-black text-white">
-              📖 全国图鉴 #001~#386（已点亮 {state.discoveredDex.length} / 386 · TCGdex 实装 {ACTIVE_DEX_COUNT} 只
+              📖 全国图鉴（已点亮 {state.discoveredDex.length} / {ACTIVE_DEX_COUNT} · 含绿宝石 386 + X/Y 卡洛斯 72 + Mega 超级进化
               {DEFERRED_POKEMON.length > 0 ? `，暂缺搁置 ${DEFERRED_POKEMON.length} 只` : ''}）
             </h2>
             <p className="text-[11px] text-slate-400">
-              点击任意宝可梦查看该宠全部多形态 / 多稀有度 / 多球闪收集记录，并可进入 360° 全息预览！
+              点击任意宝可梦查看该宠全部常规 / Mega 超级进化 / 多稀有度 / 多球闪收集记录，并可进入 360° 全息预览！
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -158,8 +161,10 @@ export const DexTab: React.FC<Props> = ({ state, onClaimAchievement, onInspect3D
             </div>
             {(
               [
-                ['all', '全部 386'],
+                ['all', `全部 ${ACTIVE_DEX_COUNT}`],
                 ['hoenn', '丰缘 #252~386'],
+                ['kalos', '卡洛斯 XY #650~721'],
+                ['mega', '★ Mega 形态'],
                 ['found', '◆ 已点亮'],
                 ['missing', '● 未收集'],
               ] as const

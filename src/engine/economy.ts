@@ -1,3 +1,4 @@
+import { validateGameState, validateLegacyCounts } from './saveValidation';
 import { CATALOG, SET_DEFINITIONS } from '../data/catalog';
 import type {
   CardTemplate,
@@ -174,7 +175,7 @@ export function getExpeditedGradingConfig(upgrades: UpgradeState): { fee: number
   return { fee: baseFee, days: 1 };
 }
 
-const SET_ORDER: Record<SetId, number> = { EM1: 1, EM2: 2, EM3: 3, EM4: 4, 'EM-SP': 5 };
+const SET_ORDER: Record<SetId, number> = { EM1: 1, EM2: 2, EM3: 3, EM4: 4, XY1: 5, XY2: 6, 'EM-SP': 7 };
 
 export function countUnlockedLaterSets(setId: SetId, state: GameState): number {
   return SET_DEFINITIONS.filter(
@@ -531,6 +532,7 @@ function openHighClassPack(day: number): PackResult {
   const setId: SetId = 'EM-SP';
   if (Math.random() < 0.005) {
     const cards = [
+      ...Array.from({ length: 4 }, () => createOwned(pickTemplate(setId, 'C'), 'mirror', day)),
       createOwned(pickTemplate(setId, 'S'), 'normal', day),
       createOwned(pickTemplate(setId, 'S'), 'normal', day),
       createOwned(pickTemplate(setId, 'SSR'), 'normal', day),
@@ -593,6 +595,9 @@ export function openBoosterBox(setId: SetId, day: number): { packs: PackResult[]
           setId,
           isGodPack: true,
           cards: [
+            // Upgrade filler slots only; the preallocated box hits must survive.
+            ...Array.from({ length: 3 }, () => createOwned(pickTemplate(setId, 'C'), 'mirror', day)),
+            subHits[p], shuffledMainHits[p],
             pickUnique('S'), pickUnique('S'), pickUnique('SSR'), pickUnique('SAR'), pickUnique('UR'),
           ],
         });
@@ -643,6 +648,11 @@ export function openBoosterBox(setId: SetId, day: number): { packs: PackResult[]
   const shuffledSlot5 = shuffle(slot5Pool);
 
   const hasGodPack = Math.random() < 0.005;
+  if (hasGodPack) {
+    // The god pack replaces only an ordinary R, never an allocated guarantee.
+    const filler = shuffledSlot5.findIndex((c) => c.finish === 'normal' && CATALOG.byId[c.templateId].rarity === 'R');
+    shuffledSlot5[filler] = shuffledSlot5[29];
+  }
   let godPackCount = 0;
   const packs: PackResult[] = [];
 
@@ -676,12 +686,14 @@ export function openBoosterBox(setId: SetId, day: number): { packs: PackResult[]
 // ==========================================
 export function rollGrade(rawCondition: number): GradeRank {
   // Blend card's pack-fresh rawCondition with grading variance so magnifier hints are genuine!
-  // Overall uniform distribution across fresh cards matches: 7(8%), 8(22%), 9(46%), 10(22%), 10BL(2%)
-  const score = rawCondition * 0.65 + Math.random() * 0.35;
-  if (score >= 0.965) return '10BL';
-  if (score >= 0.74) return '10';
-  if (score >= 0.30) return '9';
-  if (score >= 0.08) return '8';
+  // Quantiles of the sum of U(0,.65) + U(0,.35), not of a single uniform draw.
+  // Its CDF is x²/(2ab) in the lower tail, (x-b/2)/a in the middle, symmetric above.
+  const a = 0.65, b = 0.35;
+  const score = rawCondition * a + Math.random() * b;
+  if (score >= 1 - Math.sqrt(2 * a * b * 0.02)) return '10BL';
+  if (score >= 1 - Math.sqrt(2 * a * b * 0.24)) return '10';
+  if (score >= 0.30 * a + b / 2) return '9';
+  if (score >= Math.sqrt(2 * a * b * 0.08)) return '8';
   return '7';
 }
 
@@ -754,6 +766,20 @@ const MARKET_EVENT_TEMPLATES: Omit<MarketEvent, 'startDay' | 'endDay'>[] = [
     targetRarities: ['S', 'SSR'],
     targetDexIds: [249, 250, 245, 248, 251],
     multiplier: 1.60,
+  },
+  {
+    id: 'evt-kalos-legends',
+    title: '卡洛斯生命与破坏传说展',
+    description: '哲尔尼亚斯、伊裴尔塔尔、基格尔德、甲贺忍蛙、仙子伊布、蒂安希行情 +65%！',
+    targetDexIds: [716, 717, 718, 658, 700, 719, 720, 721],
+    multiplier: 1.65,
+  },
+  {
+    id: 'evt-mega-evolution',
+    title: '超级进化 Mega 巅峰邀请赛',
+    description: 'XY2 超级进化扩展包人气爆棚，Mega 宝可梦与原始回归卡行情 +50%！',
+    targetSet: 'XY2',
+    multiplier: 1.50,
   },
 ];
 
@@ -1007,11 +1033,30 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   {
     id: 'dex-386',
     title: '绿宝石 386 全国图鉴霸主',
-    desc: '永久点亮全部 386 只宝可梦！',
+    desc: '永久点亮全部 386 只绿宝石世代宝可梦（#001~#386）！',
     rewardText: '+$1,000 现金 · +1,500 声望',
     cashReward: 1000,
     repReward: 1500,
-    check: (s) => s.discoveredDex.length >= 386,
+    check: (s) => s.discoveredDex.filter((id) => id >= 1 && id <= 386).length >= 386,
+  },
+  {
+    id: 'dex-kalos-72',
+    title: '卡洛斯 X/Y 图鉴大师',
+    desc: '永久点亮全部 72 只 X/Y 时代卡洛斯宝可梦（#650~#721）！',
+    rewardText: '+$300 现金 · +500 声望',
+    cashReward: 300,
+    repReward: 500,
+    check: (s) => s.discoveredDex.filter((id) => id >= 650 && id <= 721).length >= 72,
+  },
+  {
+    id: 'mega-collector',
+    title: '彩蛋 · 超级进化羁绊',
+    desc: '图鉴记录至少 10 张不同的 Mega 超级进化或原始回归宝可梦卡面',
+    rewardText: '+$220 现金 · +350 声望',
+    cashReward: 220,
+    repReward: 350,
+    check: (s) =>
+      s.discoveredCards.filter((id) => Boolean(CATALOG.byId[id]?.isMega)).length >= 10,
   },
   {
     id: 'first-sar',
@@ -1117,7 +1162,7 @@ export function createInitialState(): GameState {
     gradingQueue: [],
     pendingGradingReveals: [],
     pendingOpening: null,
-    sealedBoxes: { EM1: 0, EM2: 0, EM3: 0, EM4: 0, 'EM-SP': 0 },
+    sealedBoxes: { EM1: 0, EM2: 0, EM3: 0, EM4: 0, XY1: 0, XY2: 0, 'EM-SP': 0 },
     sealedBoxLots: [],
     discoveredDex: [],
     discoveredCards: [],
@@ -1144,13 +1189,38 @@ export function createInitialState(): GameState {
   };
 }
 
+// A quote belongs to one unlisted, available card, not to a previous inventory snapshot.
+export function reconcileVipOffer(state: GameState): GameState {
+  const uid = state.pendingVipOffer?.cardUid;
+  if (!uid || (state.inventory.some((c) => c.uid === uid && !c.inDisplayCase) &&
+      !state.shelf.some((s) => s.cardUid === uid))) return state;
+  return { ...state, pendingVipOffer: null };
+}
+
+export function acceptVipOffer(state: GameState): GameState {
+  const available = reconcileVipOffer(state);
+  const offer = available.pendingVipOffer;
+  if (!offer) return available;
+  return {
+    ...available,
+    cash: Math.round((available.cash + offer.offerPrice) * 100) / 100,
+    totalRevenue: Math.round((available.totalRevenue + offer.offerPrice) * 100) / 100,
+    repXp: available.repXp + 35,
+    inventory: available.inventory.filter((c) => c.uid !== offer.cardUid),
+    pendingVipOffer: null,
+  };
+}
+
 export function normalizeGameState(parsed: Partial<GameState> | null | undefined): GameState {
   const base = createInitialState();
-  if (!parsed || typeof parsed.cash !== 'number' || !parsed.upgrades) return base;
-  const mergedSealed = { ...base.sealedBoxes, ...(parsed.sealedBoxes ?? {}) };
-  let sealedBoxLots: SealedBoxLot[] = Array.isArray(parsed.sealedBoxLots) ? parsed.sealedBoxLots : [];
-  // Migrate legacy sealedBoxes counts into explicit lots if sealedBoxLots was absent
-  if (!Array.isArray(parsed.sealedBoxLots)) {
+  if (!parsed || typeof parsed.cash !== 'number' || !parsed.upgrades ||
+      typeof parsed.upgrades !== 'object' || Array.isArray(parsed.upgrades)) {
+    throw new Error('存档缺少有效资金或升级信息');
+  }
+  const mergedSealed = { ...base.sealedBoxes, ...parsed.sealedBoxes };
+  let sealedBoxLots = parsed.sealedBoxLots;
+  if (parsed.sealedBoxes !== undefined) validateLegacyCounts(parsed.sealedBoxes, sealedBoxLots === undefined);
+  if (sealedBoxLots === undefined) {
     const migrated: SealedBoxLot[] = [];
     for (const def of SET_DEFINITIONS) {
       const qty = mergedSealed[def.id] ?? 0;
@@ -1167,40 +1237,35 @@ export function normalizeGameState(parsed: Partial<GameState> | null | undefined
     sealedBoxLots = migrated;
   }
 
-  return {
+  const state = {
     ...base,
     ...parsed,
     upgrades: { ...base.upgrades, ...parsed.upgrades },
     sealedBoxes: mergedSealed,
     sealedBoxLots,
-    inventory: Array.isArray(parsed.inventory) ? parsed.inventory : [],
-    shelf: Array.isArray(parsed.shelf) ? parsed.shelf : [],
-    gradingQueue: Array.isArray(parsed.gradingQueue) ? parsed.gradingQueue : [],
-    pendingGradingReveals: Array.isArray(parsed.pendingGradingReveals) ? parsed.pendingGradingReveals : [],
-    pendingOpening: parsed.pendingOpening ?? null,
-    discoveredDex: Array.isArray(parsed.discoveredDex) ? parsed.discoveredDex : [],
-    discoveredCards: Array.isArray(parsed.discoveredCards) ? parsed.discoveredCards : [],
-    discoveredVariants: Array.isArray(parsed.discoveredVariants) ? parsed.discoveredVariants : [],
-    claimedAchievements: Array.isArray(parsed.claimedAchievements) ? parsed.claimedAchievements : [],
-    recentSummaries: Array.isArray(parsed.recentSummaries)
-      ? parsed.recentSummaries
-      : parsed.lastDaySummary
-      ? [parsed.lastDaySummary]
-      : [],
-    freeGradingVouchers: typeof parsed.freeGradingVouchers === 'number' ? parsed.freeGradingVouchers : 0,
-    sealedBoxesSold: typeof parsed.sealedBoxesSold === 'number' ? parsed.sealedBoxesSold : 0,
   };
+  if (parsed.recentSummaries === undefined && state.lastDaySummary) state.recentSummaries = [state.lastDaySummary];
+  validateGameState(state);
+  // Lots are authoritative; old saves also kept a redundant count per set.
+  state.sealedBoxes = { ...base.sealedBoxes };
+  for (const lot of sealedBoxLots) state.sealedBoxes[lot.setId]++;
+  return reconcileVipOffer(state);
 }
 
-export function loadGameState(): GameState {
+export type LoadResult =
+  | { ok: true; state: GameState }
+  | { ok: false; error: string; raw: string | null };
+
+export function loadGameState(): LoadResult {
+  let raw: string | null;
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return createInitialState();
-    const parsed = JSON.parse(raw) as Partial<GameState>;
-    return normalizeGameState(parsed);
+    raw = localStorage.getItem(STORAGE_KEY);
   } catch {
-    return createInitialState();
+    return { ok: false, error: '浏览器无法读取本地存储，请检查站点权限。', raw: null };
   }
+  if (raw === null) return { ok: true, state: createInitialState() };
+  const result = importGameStateJson(raw);
+  return result.ok ? result : { ...result, raw };
 }
 
 export function saveGameState(state: GameState): { ok: boolean; error?: string } {
@@ -1218,14 +1283,14 @@ export function exportGameStateJson(state: GameState): string {
 
 export function importGameStateJson(raw: string): { ok: true; state: GameState } | { ok: false; error: string } {
   try {
-    const parsed = JSON.parse(raw) as { state?: Partial<GameState> } & Partial<GameState>;
-    const candidate = parsed && typeof parsed === 'object' && parsed.state ? parsed.state : parsed;
-    if (!candidate || typeof candidate.cash !== 'number' || !candidate.upgrades) {
-      return { ok: false, error: '存档格式无效：缺少核心字段' };
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('存档格式无效');
+    if ('version' in parsed && parsed.version !== 1 && parsed.version !== 2) {
+      return { ok: false, error: '暂不支持此存档版本，请使用对应版本的游戏打开' };
     }
-    return { ok: true, state: normalizeGameState(candidate) };
-  } catch {
-    return { ok: false, error: 'JSON 解析失败，请检查存档内容是否完整' };
+    return { ok: true, state: normalizeGameState('state' in parsed ? parsed.state : parsed) };
+  } catch (e) {
+    return { ok: false, error: e instanceof SyntaxError ? 'JSON 解析失败，请检查存档是否完整' : '存档字段或卡牌引用无效' };
   }
 }
 

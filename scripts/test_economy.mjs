@@ -6,9 +6,21 @@ let vite;
 let economy;
 let catalogMod;
 
+function seeded(seed, run) {
+  const original = Math.random;
+  Math.random = () => ((seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 2 ** 32);
+  try {
+    return run();
+  } finally {
+    Math.random = original;
+  }
+}
+
 describe('Emerald TCG Economy & Persistence Engine', () => {
   before(async () => {
     vite = await createServer({
+      optimizeDeps: { noDiscovery: true, include: [] },
+      configFile: false, // Engine tests only need the built-in TS/JSON loaders.
       server: { middlewareMode: true },
       appType: 'custom',
       logLevel: 'silent',
@@ -21,13 +33,20 @@ describe('Emerald TCG Economy & Persistence Engine', () => {
     if (vite) await vite.close();
   });
 
-  it('loads all 386 Pokémon and builds byDex multi-variant index', () => {
-    assert.equal(catalogMod.ACTIVE_DEX_COUNT, 386);
-    assert.ok(catalogMod.CATALOG.cards.length > 500);
-    // Rayquaza (#384) should have base + SAR + UR + SP variants
+  it('loads all 386 Emerald + 72 Kalos XY + Mega Pokémon and builds byDex multi-variant index', () => {
+    assert.equal(catalogMod.EMERALD_DEX_COUNT, 386);
+    assert.equal(catalogMod.KALOS_DEX_COUNT, 72);
+    assert.ok(catalogMod.MEGA_FORM_COUNT >= 50, `Expected >=50 Mega forms, got ${catalogMod.MEGA_FORM_COUNT}`);
+    assert.equal(catalogMod.ACTIVE_DEX_COUNT, 463);
+    assert.ok(catalogMod.CATALOG.cards.length > 700);
+    // Rayquaza (#384) should have base + SAR + UR + SP + Mega variants
     const rayVariants = catalogMod.CATALOG.byDex[384] ?? [];
-    assert.ok(rayVariants.length >= 4, `Expected >=4 Rayquaza variants, got ${rayVariants.length}`);
+    assert.ok(rayVariants.length >= 6, `Expected >=6 Rayquaza variants (incl. Mega), got ${rayVariants.length}`);
     assert.ok(catalogMod.CATALOG.byId['EM1-SAR-384'].image.endsWith('.webp'));
+    assert.ok(catalogMod.CATALOG.byId['XY2-MEGA-384-MEGA']?.isMega);
+    // Greninja (#658) & Xerneas (#716) should be in XY1
+    assert.ok(catalogMod.CATALOG.byId['XY1-BASE-658']);
+    assert.ok(catalogMod.CATALOG.byId['XY1-SAR-716']);
   });
 
   it('Fisher-Yates shuffle preserves elements without mutating input', () => {
@@ -41,7 +60,6 @@ describe('Emerald TCG Economy & Persistence Engine', () => {
     for (let trial = 0; trial < 20; trial++) {
       const { packs, godPackCount } = economy.openBoosterBox('EM1', 1);
       assert.equal(packs.length, 30);
-      if (godPackCount > 0) continue; // God pack replaces 30th pack
       const all = packs.flatMap((p) => p.cards);
       assert.equal(all.length, 150);
       const countRarity = (r) =>
@@ -49,14 +67,14 @@ describe('Emerald TCG Economy & Persistence Engine', () => {
       const srPlus = countRarity('SR') + countRarity('SAR') + countRarity('UR');
       const masterballs = all.filter((c) => c.finish === 'masterball').length;
       assert.ok(srPlus >= 1, 'Box must contain at least 1 SR+');
-      assert.equal(countRarity('AR'), 3, 'Box must contain 3 AR');
+      assert.equal(countRarity('AR'), 3 + 2 * godPackCount);
       assert.equal(countRarity('RR'), 4, 'Box must contain 4 RR');
       assert.equal(countRarity('ACE'), 1, 'Box must contain 1 ACE');
       assert.equal(masterballs, 1, 'Box must contain 1 Master Ball');
     }
   });
 
-  it('maintains anti-exploit Bulk ROI strictly below max-discounted box cost across EM1 & EM-SP', () => {
+  it('keeps mean bulk returns below discounted cost in a neutral market across EM1, XY1, XY2 & EM-SP', () => seeded(5166, () => {
     const neutralEvent = {
       id: 'neutral',
       title: 'Neutral',
@@ -65,8 +83,8 @@ describe('Emerald TCG Economy & Persistence Engine', () => {
       startDay: 1,
       endDay: 3,
     };
-    const trials = 160;
-    for (const [setId, baseBoxCost] of [['EM1', 127.5], ['EM-SP', 198.0]]) {
+    const trials = 1000;
+    for (const [setId, baseBoxCost] of [['EM1', 127.5], ['XY1', 127.5], ['XY2', 127.5], ['EM-SP', 198.0]]) {
       let totalMarket = 0;
       let totalBulk = 0;
       for (let i = 0; i < trials; i++) {
@@ -86,6 +104,127 @@ describe('Emerald TCG Economy & Persistence Engine', () => {
         avgMarket > baseBoxCost * 0.95,
         `${setId} Market EV ($${avgMarket.toFixed(2)}) should remain rewarding relative to box cost ($${baseBoxCost})`
       );
+    }
+  }));
+
+  it('keeps the original guarantees and pack size when a god pack appears', () => {
+    const loose = seeded(818789267, () => economy.openLoosePack('EM-SP', 1));
+    assert.ok(loose.isGodPack);
+    assert.equal(loose.cards.length, 10);
+    for (const [set, seed] of [['EM1', 3976590635], ['EM-SP', 2840997789]]) {
+      const { packs, godPackCount } = seeded(seed, () => economy.openBoosterBox(set, 1));
+      assert.equal(godPackCount, 1);
+      const sp = set === 'EM-SP';
+      const cards = packs.flatMap((p) => p.cards);
+      assert.equal(cards.length, sp ? 100 : 150);
+      assert.ok(packs.every((p) => p.cards.length === (sp ? 10 : 5)));
+      const count = (r) => cards.filter((c) => catalogMod.CATALOG.byId[c.templateId].rarity === r).length;
+      assert.equal(count('RR'), sp ? 8 : 4);
+      assert.equal(count('ACE'), 1);
+      assert.ok(count('AR') >= (sp ? 2 : 3));
+      if (sp) {
+        assert.ok(count('SSR') >= 2 && count('S') >= 5);
+        assert.ok(count('SAR') + count('UR') >= 3);
+      } else {
+        assert.equal(cards.filter((c) => c.finish === 'masterball').length, 1);
+      }
+      const session = { setId: set, packs, fastMode: true };
+      const state = { ...economy.createInitialState(), pendingOpening: session };
+      const result = economy.importGameStateJson(economy.exportGameStateJson(state));
+      assert.ok(result.ok);
+      assert.deepEqual(result.state.pendingOpening, session);
+    }
+  });
+
+  it('matches the advertised fresh-card grade distribution while preserving condition effects', () => {
+    const counts = { 7: 0, 8: 0, 9: 0, 10: 0, '10BL': 0 };
+    const n = 100000;
+    seeded(514, () => {
+      for (let i = 0; i < n; i++) counts[economy.rollGrade(Math.random())]++;
+    });
+    for (const [grade, share] of Object.entries({ 7: .08, 8: .22, 9: .46, 10: .22, '10BL': .02 })) {
+      assert.ok(Math.abs(counts[grade] / n - share) < 0.005, `${grade}: ${counts[grade]}`);
+    }
+    assert.equal(seeded(42, () => economy.rollGrade(0)), '7');
+    assert.equal(seeded(42, () => economy.rollGrade(1)), '10');
+  });
+
+  it('checks the corrected card pool and primary types across Emerald & Kalos', async () => {
+    const { getPokemonTypeMeta } = await vite.ssrLoadModule('/src/data/pokemonTypes.ts');
+    const { default: pool } = await vite.ssrLoadModule('/src/data/tcgdex_pool.json');
+    assert.equal(new Set(pool.pokemon.map((p) => p.dexId)).size, 386);
+    assert.ok(catalogMod.CATALOG.cards.length > 700);
+    assert.equal(pool.pokemon[0].enName, 'Bulbasaur');
+    assert.equal(pool.pokemon[5].enName, 'Charizard');
+    const canonical = (s) => s.toLowerCase().replace(/[.’' -]/g, '');
+    for (const p of pool.pokemon) {
+      assert.ok(canonical(p.tcgCardName).includes(canonical(p.enName)), `${p.dexId}: ${p.tcgCardName}`);
+    }
+    assert.equal(getPokemonTypeMeta(376).key, 'steel');
+    assert.equal(getPokemonTypeMeta(384).key, 'dragon');
+    assert.equal(getPokemonTypeMeta(386).key, 'psychic');
+    assert.equal(getPokemonTypeMeta(658).key, 'water');
+    assert.equal(getPokemonTypeMeta(716).key, 'fairy');
+  });
+
+  it('rejects invalid save fields before rendering or expanding legacy counts', () => {
+    const base = economy.createInitialState();
+    const card = economy.openLoosePack('EM1', 1).cards[0];
+    const bad = [
+      { inventory: [null] }, { inventory: [card, card] }, { inventory: [{ ...card, grade: '11' }] },
+      { inventory: [{ ...card, templateId: 'not-in-catalog' }] }, { inventory: [{ ...card, rawCondition: 4 }] },
+      { upgrades: { gradingLv: -1 } }, { upgrades: { fastRipper: 'yes' } }, { day: '1' },
+      { shelf: [{ cardUid: 'missing', priceRatio: 1.1, listedDay: 1 }] }, { gradingQueue: [null] },
+      { activeEvent: { ...base.activeEvent, targetDexIds: {} } }, { recentSummaries: [null] },
+      { pendingOpening: { setId: 'EM1', packs: [], fastMode: false } }, { pendingGradingReveals: [null] },
+      { sealedBoxes: { EM1: 1e10 }, sealedBoxLots: undefined }, { sealedBoxLots: [null] },
+      { discoveredVariants: ['unknown:normal'] }, { discoveredDex: [387] }, { lastDaySummary: {} },
+    ];
+    for (const fields of bad) {
+      assert.equal(economy.importGameStateJson(JSON.stringify({ ...base, ...fields })).ok, false, JSON.stringify(fields));
+    }
+    assert.equal(economy.importGameStateJson(JSON.stringify({ ...base, discoveredDex: [384, 658, 716] })).ok, true);
+    assert.equal(economy.importGameStateJson('{"cash":1e999,"upgrades":{}}').ok, false);
+    assert.equal(economy.importGameStateJson(JSON.stringify({ version: 77, state: base })).ok, false);
+    const migrated = economy.normalizeGameState({ cash: 220, upgrades: {}, sealedBoxes: { EM1: 2 } });
+    assert.equal(migrated.sealedBoxLots.length, 2);
+    assert.equal(migrated.sealedBoxes.EM1, 2);
+  });
+
+  it('distinguishes empty storage, corrupt progress and write failures', () => {
+    const old = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    let raw = null;
+    try {
+      Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+        getItem: () => raw,
+        setItem: () => { throw new Error('quota'); },
+      } });
+      assert.ok(economy.loadGameState().ok);
+      for (raw of ['', '{"day":31,', '{"cash":220,"upgrades":{},"inventory":[null]}']) {
+        const result = economy.loadGameState();
+        assert.equal(result.ok, false);
+        assert.equal(result.raw, raw);
+      }
+      assert.equal(economy.saveGameState(economy.createInitialState()).ok, false);
+    } finally {
+      if (old) Object.defineProperty(globalThis, 'localStorage', old);
+      else delete globalThis.localStorage;
+    }
+  });
+
+  it('settles a VIP offer once and invalidates it on sale, listing, display or grading', () => {
+    const card = economy.openLoosePack('EM1', 1).cards[0];
+    const offer = { id: 'v', title: '', npcName: '', description: '', cardUid: card.uid, offerPrice: 75 };
+    const base = { ...economy.createInitialState(), inventory: [card], pendingVipOffer: offer };
+    const sold = economy.acceptVipOffer(base);
+    assert.equal(sold.cash, base.cash + 75);
+    assert.equal(sold.inventory.length, 0);
+    assert.equal(economy.acceptVipOffer(sold), sold);
+    for (const change of [{ inventory: [] }, { shelf: [{ cardUid: card.uid }] },
+      { inventory: [{ ...card, inDisplayCase: true }] }, { inventory: [], gradingQueue: [{ card }] }]) {
+      const next = economy.acceptVipOffer({ ...base, ...change });
+      assert.equal(next.cash, base.cash);
+      assert.equal(next.pendingVipOffer, null);
     }
   });
 

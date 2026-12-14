@@ -5,6 +5,8 @@ TCGdex (https://tcgdex.dev/) + single-shot PokeAPI GraphQL Chinese names.
 Any Pokémon without an available TCGdex card image is explicitly recorded in
 `deferred` and excluded from active packs (per user requirement: "如果没有暂时搁置").
 """
+from __future__ import annotations
+
 import concurrent.futures
 import json
 import re
@@ -130,16 +132,27 @@ def score_card(card: dict, want_ex: bool) -> int:
     return s
 
 
-def process_pokemon(dex_id: int, sp_meta: dict):
-    en_cards = fetch_json(f"https://api.tcgdex.net/v2/en/cards?dexId={dex_id}", timeout=8, retries=2)
+def matches_species(name: str, species: str) -> bool:
+    # Allow e.g. trainer prefixes, regional forms and typographic apostrophes.
+    def canonical(text):
+        return re.sub(r"[.’' -]", "", text.casefold())
+    return bool(species) and canonical(species) in canonical(name)
+
+
+def process_pokemon(dex_id: int, sp_meta: dict, previous: dict):
+    en_cards = fetch_json(f"https://api.tcgdex.net/v2/en/cards?dexId=eq:{dex_id}", timeout=8, retries=2)
     if not en_cards or not isinstance(en_cards, list):
         return {"dexId": dex_id, "deferred": True, "reason": "TCGdex empty or unreachable"}
 
-    valid_cards = [c for c in en_cards if c.get("image")]
+    meta = sp_meta.get(dex_id) or previous
+    valid_cards = [
+        c for c in en_cards if isinstance(c, dict) and c.get("id")
+        and (c.get("image") or "").startswith("https://assets.tcgdex.net/")
+        and matches_species(c.get("name") or "", meta.get("enName") or "")
+    ]
     if not valid_cards:
         return {"dexId": dex_id, "deferred": True, "reason": "No TCGdex image available"}
 
-    meta = sp_meta.get(dex_id, {})
     best_normal = sorted(valid_cards, key=lambda c: score_card(c, False), reverse=True)[0]
     best_ex = sorted(valid_cards, key=lambda c: score_card(c, True), reverse=True)[0]
 
@@ -150,13 +163,11 @@ def process_pokemon(dex_id: int, sp_meta: dict):
     alt_candidates.sort(key=lambda c: score_card(c, True), reverse=True)
     best_alt = alt_candidates[0] if alt_candidates else best_ex
 
-    en_name = meta.get("enName") or re.sub(
-        r"\s+(ex|EX|GX|V|VMAX|VSTAR).*$", "", best_normal.get("name", f"Pokemon #{dex_id}")
-    ).strip()
+    en_name = meta["enName"]
     zh_name = meta.get("zhName") or en_name
     is_basic = meta.get("isBasic", (dex_id % 3 == 1))
 
-    is_rr = dex_id in RR_DEX_IDS
+    is_rr = previous.get("baseRarity") == "RR" if previous else dex_id in RR_DEX_IDS
     if is_rr:
         base_rarity = "RR"
         primary_card = best_ex
@@ -184,9 +195,10 @@ def process_pokemon(dex_id: int, sp_meta: dict):
         "deferred": False,
         "enName": en_name,
         "zhName": zh_name,
-        "setId": assign_set(dex_id),
-        "baseRarity": base_rarity,
-        "popTier": pop_tier,
+        # These fields determine template IDs, pack composition and prices in existing saves.
+        "setId": previous.get("setId", assign_set(dex_id)),
+        "baseRarity": previous.get("baseRarity", base_rarity),
+        "popTier": previous.get("popTier", pop_tier),
         "tcgCardId": primary_card["id"],
         "tcgCardName": primary_card["name"],
         "image": primary_card["image"],
@@ -198,12 +210,17 @@ def process_pokemon(dex_id: int, sp_meta: dict):
 
 def main():
     t0 = time.time()
+    out_path = OUT_DIR / "tcgdex_pool.json"
+    previous = {}
+    if out_path.exists():
+        pool = json.loads(out_path.read_text(encoding="utf-8"))
+        previous = {p["dexId"]: p for p in pool["pokemon"]}
     sp_meta = fetch_all_species_meta()
     print("Fetching TCGdex cards for #001 ~ #386...", flush=True)
 
     results = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
-        futs = {pool.submit(process_pokemon, i, sp_meta): i for i in range(1, 387)}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        futs = {pool.submit(process_pokemon, i, sp_meta, previous.get(i, {})): i for i in range(1, 387)}
         done = 0
         for f in concurrent.futures.as_completed(futs):
             results.append(f.result())
@@ -233,8 +250,12 @@ def main():
         "pokemon": active,
     }
 
-    out_path = OUT_DIR / "tcgdex_pool.json"
-    out_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    missing = [d["dexId"] for d in deferred if d["dexId"] in previous]
+    if missing:
+        raise RuntimeError(f"Refusing to remove existing species: {missing}; retry the fetch")
+    tmp = out_path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(out_path)
     print(f"\nSaved {out_path} in {time.time() - t0:.1f}s", flush=True)
     print(f"Active: {len(active)} / 386 | Deferred: {len(deferred)}", flush=True)
     print("By Set:", by_set, flush=True)

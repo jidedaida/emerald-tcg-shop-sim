@@ -4,7 +4,15 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { Hand, Scissors } from 'lucide-react';
 import type { SetDefinition } from '../data/catalog';
 import { packSfx } from '../utils/sfx';
-import { loadOfficialCardBackTexture } from './CardBack';
+import { CARD_BACK_IMAGE } from './CardBack';
+
+function loadOfficialCardBackTexture(anisotropy = 8, srgb = false): THREE.Texture {
+  const loader = new THREE.TextureLoader();
+  const tex = loader.load(CARD_BACK_IMAGE);
+  tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  tex.anisotropy = anisotropy;
+  return tex;
+}
 
 interface Props {
   setDef: SetDefinition;
@@ -177,6 +185,8 @@ async function buildPackTextures(setDef: SetDefinition, isBox: boolean, packCoun
     sky: ['#082f49', '#1e3a8a', '#f43f5e'],
     rose: ['#431407', '#9f1239', '#fbbf24'],
     violet: ['#2e1065', '#4c1d95', '#f59e0b'],
+    indigo: ['#0f172a', '#1d4ed8', '#f43f5e'],
+    fuchsia: ['#3b0764', '#a21caf', '#fde047'],
     amber: ['#1c1917', '#78350f', '#fde047'],
   };
   const [c1, c2, accent] = themePalettes[setDef.themeColor] || themePalettes.emerald;
@@ -290,7 +300,7 @@ async function buildPackTextures(setDef: SetDefinition, isBox: boolean, packCoun
 
   ctx.fillStyle = '#ffffff';
   ctx.font = '900 62px "Microsoft YaHei", Inter, sans-serif';
-  const shortTitle = setDef.name.replace(/^EM\d?\S*\s*·\s*/, '');
+  const shortTitle = setDef.name.replace(/^[A-Z]+\d?\S*\s*·\s*/, '');
   ctx.fillText(shortTitle.slice(0, 12), W / 2, 1190);
 
   ctx.fillStyle = '#6ee7b7';
@@ -300,7 +310,11 @@ async function buildPackTextures(setDef: SetDefinition, isBox: boolean, packCoun
   // Small gold foil spec pills
   ctx.fillStyle = accent;
   ctx.font = '800 24px monospace';
-  ctx.fillText('SV-EMERALD SERIES · 386 NATIONAL DEX', W / 2, 1345);
+  ctx.fillText(
+    setDef.id.startsWith('XY') ? 'XY-MEGA SERIES · KALOS & MEGA DEX' : 'SV-EMERALD SERIES · NATIONAL DEX',
+    W / 2,
+    1345
+  );
   ctx.fillStyle = 'rgba(203, 213, 225, 0.72)';
   ctx.font = '600 20px monospace';
   ctx.fillText('HOLO CARD STUDIO · FOIL SEALED PACK', W / 2, 1392);

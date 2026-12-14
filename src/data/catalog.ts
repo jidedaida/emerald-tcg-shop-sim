@@ -1,4 +1,5 @@
 import tcgdexRaw from './tcgdex_pool.json';
+import tcgdexXyRaw from './tcgdex_xy_pool.json';
 import { ZH_POKEMON_NAMES } from './zhNames';
 import type { CardTemplate, HoloStudioMeta, PopTier, Rarity, SetId } from '../types';
 
@@ -15,6 +16,23 @@ interface RawPokemon {
   image: string;
   altImage: string;
   exImage: string;
+}
+
+interface RawMegaPokemon {
+  dexId: number;
+  formKey: string;
+  enSpecies: string;
+  zhName: string;
+  primaryType: string;
+  popTier: PopTier;
+  isPrimal: boolean;
+  tcgCardId: string;
+  tcgCardName: string;
+  image: string;
+  fullArtCardId: string;
+  fullArtImage: string;
+  hasDistinctFullArt: boolean;
+  variantCount: number;
 }
 
 export interface SetDefinition {
@@ -161,6 +179,38 @@ export const SET_DEFINITIONS: SetDefinition[] = [
     highlights: ['洛奇亚 ex SAR', '凤王 ex UR', '月亮伊布 ex SAR', '班基拉斯 ex SAR', '时拉比 SAR'],
   },
   {
+    id: 'XY1',
+    name: 'XY1 · 卡洛斯序章：X 与 Y',
+    subtitle: 'Kalos Dawn · 收录 X/Y 时代全 72 只卡洛斯宝可梦与专属 Mega 形态',
+    themeColor: 'indigo',
+    badgeGradient: 'from-blue-500 via-indigo-400 to-rose-500',
+    packPrice: 5,
+    packsPerBox: 30,
+    boxPrice: 127.5,
+    cardsPerPack: 5,
+    unlockRepLv: 2,
+    unlockDexCount: 30,
+    coverDexId: 716,
+    coverImage: '',
+    highlights: ['哲尔尼亚斯 SAR', '伊裴尔塔尔 SAR', 'Mega 甲贺忍蛙 SAR', 'Mega 基格尔德 UR', '仙子伊布 AR'],
+  },
+  {
+    id: 'XY2',
+    name: 'XY2 · 超级进化：Mega 殿堂',
+    subtitle: 'Mega Evolution · 集结 54 种 Mega 超级进化与原始回归宝可梦',
+    themeColor: 'fuchsia',
+    badgeGradient: 'from-fuchsia-500 via-purple-400 to-amber-300',
+    packPrice: 5,
+    packsPerBox: 30,
+    boxPrice: 127.5,
+    cardsPerPack: 5,
+    unlockRepLv: 5,
+    unlockDexCount: 120,
+    coverDexId: 384,
+    coverImage: '',
+    highlights: ['Mega 裂空座 UR', '原始固拉多 / 盖欧卡', 'Mega 喷火龙 X / Y', 'Mega 沙奈朵 / 巨金怪', 'Mega 路卡利欧 / 耿鬼'],
+  },
+  {
     id: 'EM-SP',
     name: 'EM-SP · 对战开拓区：闪耀绿宝石',
     subtitle: 'High-Class Pack · 每包必出高罕 · 色违 S / SSR 专属',
@@ -187,9 +237,25 @@ export function tcgdexImg(baseUrl: string, quality: 'low' | 'high' = 'low'): str
   return `${baseUrl}/${quality}.webp`;
 }
 
-const rawPokemon = (tcgdexRaw.pokemon as RawPokemon[]) ?? [];
-export const DEFERRED_POKEMON = (tcgdexRaw.deferred as Array<{ dexId: number; reason: string }>) ?? [];
-export const ACTIVE_DEX_COUNT = rawPokemon.length;
+const rawEmeraldPokemon = (tcgdexRaw.pokemon as RawPokemon[]) ?? [];
+const rawKalosPokemon = (tcgdexXyRaw.kalosPokemon as RawPokemon[]) ?? [];
+const rawMegaPokemon = (tcgdexXyRaw.megaPokemon as RawMegaPokemon[]) ?? [];
+const rawPokemon: RawPokemon[] = [...rawEmeraldPokemon, ...rawKalosPokemon];
+
+export const DEFERRED_POKEMON = [
+  ...((tcgdexRaw.deferred as Array<{ dexId: number; reason: string }>) ?? []),
+  ...((tcgdexXyRaw.deferred as Array<{ dexId: number; reason: string }>) ?? []),
+];
+export const EMERALD_DEX_COUNT = rawEmeraldPokemon.length;
+export const KALOS_DEX_COUNT = rawKalosPokemon.length;
+export const MEGA_FORM_COUNT = rawMegaPokemon.length;
+export const MEGA_DEX_SET = new Set<number>(rawMegaPokemon.map((m) => m.dexId));
+
+const activeDexIdSet = new Set<number>();
+for (const p of rawPokemon) activeDexIdSet.add(p.dexId);
+for (const m of rawMegaPokemon) activeDexIdSet.add(m.dexId);
+export const ACTIVE_DEX_IDS: number[] = Array.from(activeDexIdSet).sort((a, b) => a - b);
+export const ACTIVE_DEX_COUNT = ACTIVE_DEX_IDS.length;
 
 function buildCatalog(): {
   cards: CardTemplate[];
@@ -211,6 +277,8 @@ function buildCatalog(): {
     EM2: emptyRarities(),
     EM3: emptyRarities(),
     EM4: emptyRarities(),
+    XY1: emptyRarities(),
+    XY2: emptyRarities(),
     'EM-SP': emptyRarities(),
   };
 
@@ -224,35 +292,82 @@ function buildCatalog(): {
     }
   };
 
-  // 1. Add all 386 base Pokemon cards from TCGdex
-  const setCounters: Record<SetId, number> = { EM1: 0, EM2: 0, EM3: 0, EM4: 0, 'EM-SP': 0 };
+  // Index mega forms by dexId for Kalos & XY2 enrichment
+  const megaByDex = new Map<number, RawMegaPokemon[]>();
+  const megaByFormKey = new Map<string, RawMegaPokemon>();
+  for (const m of rawMegaPokemon) {
+    megaByFormKey.set(m.formKey, m);
+    const list = megaByDex.get(m.dexId) ?? [];
+    list.push(m);
+    megaByDex.set(m.dexId, list);
+  }
+
+  // 1. Add all base Pokemon cards from TCGdex (386 Emerald + 72 Kalos XY)
+  const setCounters: Record<SetId, number> = { EM1: 0, EM2: 0, EM3: 0, EM4: 0, XY1: 0, XY2: 0, 'EM-SP': 0 };
   for (const p of rawPokemon) {
     pokemonByDex[p.dexId] = p;
     setCounters[p.setId] += 1;
     const zh = ZH_POKEMON_NAMES[p.dexId] || p.zhName || p.enName;
+    const isMegaCard = p.tcgCardName?.startsWith('Mega ') || p.tcgCardName?.startsWith('M ');
+    const displayName =
+      p.setId === 'XY1' && p.baseRarity === 'RR'
+        ? isMegaCard
+          ? `Mega ${zh}`
+          : `${zh} EX`
+        : p.baseRarity === 'RR'
+        ? `${zh} ex`
+        : zh;
     add({
       id: `${p.setId}-BASE-${p.dexId}`,
       dexId: p.dexId,
       setId: p.setId,
-      zhName: p.baseRarity === 'RR' ? `${zh} ex` : zh,
+      zhName: displayName,
       enName: p.tcgCardName || p.enName,
       rarity: p.baseRarity,
       popTier: p.popTier,
       image: p.image,
       tcgCardId: p.tcgCardId,
       cardNumber: `${String(setCounters[p.setId]).padStart(3, '0')}`,
+      isMega: isMegaCard || undefined,
     });
+  }
+
+  // Register Mega-only Sinnoh/Unova species (#445, #448, #460, #475, #531) in pokemonByDex for Pokédex display
+  for (const m of rawMegaPokemon) {
+    if (!pokemonByDex[m.dexId]) {
+      pokemonByDex[m.dexId] = {
+        dexId: m.dexId,
+        deferred: false,
+        enName: m.enSpecies,
+        zhName: ZH_POKEMON_NAMES[m.dexId] || m.enSpecies,
+        setId: 'XY2',
+        baseRarity: 'RR',
+        popTier: m.popTier,
+        tcgCardId: m.tcgCardId,
+        tcgCardName: m.tcgCardName,
+        image: m.image,
+        altImage: m.fullArtImage,
+        exImage: m.fullArtImage,
+      };
+    }
   }
 
   // Update set cover images from TCGdex if empty
   for (const def of SET_DEFINITIONS) {
+    if (def.id === 'XY2') {
+      const mRay = megaByFormKey.get('384-MEGA');
+      if (mRay) {
+        def.coverImage = tcgdexImg(mRay.fullArtImage || mRay.image, 'high');
+        continue;
+      }
+    }
     if (!def.coverImage && pokemonByDex[def.coverDexId]) {
       def.coverImage = tcgdexImg(pokemonByDex[def.coverDexId].exImage || pokemonByDex[def.coverDexId].image, 'high');
     }
   }
 
-  // 2. For each standard set (EM1..EM4), generate ACE, AR, SR, SAR, UR pools
-  const standardSets: SetId[] = ['EM1', 'EM2', 'EM3', 'EM4'];
+  // 2. For each standard set (EM1..EM4 + XY1), generate ACE, AR, SR, SAR, UR pools
+  const standardSets: SetId[] = ['EM1', 'EM2', 'EM3', 'EM4', 'XY1'];
   for (const setId of standardSets) {
     const inSet = rawPokemon.filter((p) => p.setId === setId);
     const byPop = [...inSet].sort((a, b) => {
@@ -268,7 +383,14 @@ function buildCatalog(): {
         id: `${setId}-ACE-${idx + 1}`,
         dexId: p.dexId,
         setId,
-        zhName: idx === 0 ? `${zh}的王牌徽章 ACE` : `大师秘境核心 ACE (${zh})`,
+        zhName:
+          setId === 'XY1'
+            ? idx === 0
+              ? `卡洛斯超进化键石 ACE (${zh})`
+              : `卡洛斯生命核心 ACE (${zh})`
+            : idx === 0
+            ? `${zh}的王牌徽章 ACE`
+            : `大师秘境核心 ACE (${zh})`,
         enName: `${p.enName} ACE SPEC`,
         rarity: 'ACE',
         popTier: idx === 0 ? 'A' : 'B',
@@ -300,17 +422,19 @@ function buildCatalog(): {
     const srPool = byPop.filter((p) => p.baseRarity === 'RR' || p.popTier === 'S' || p.popTier === 'A').slice(0, 10);
     srPool.forEach((p, idx) => {
       const zh = ZH_POKEMON_NAMES[p.dexId] || p.enName;
+      const kalosMega = setId === 'XY1' ? megaByDex.get(p.dexId)?.[0] : undefined;
       add({
         id: `${setId}-SR-${p.dexId}`,
         dexId: p.dexId,
         setId,
-        zhName: `${zh} ex SR`,
-        enName: `${p.enName} ex (Full Art SR)`,
+        zhName: kalosMega ? `${kalosMega.zhName} SR` : `${zh} ex SR`,
+        enName: kalosMega ? `${kalosMega.tcgCardName} (Full Art SR)` : `${p.enName} ex (Full Art SR)`,
         rarity: 'SR',
         popTier: p.popTier,
-        image: p.exImage || p.altImage || p.image,
-        tcgCardId: p.tcgCardId,
+        image: kalosMega ? kalosMega.fullArtImage : (p.exImage || p.altImage || p.image),
+        tcgCardId: kalosMega ? kalosMega.fullArtCardId : p.tcgCardId,
         cardNumber: `${127 + idx}/114`,
+        isMega: Boolean(kalosMega) || undefined,
       });
     });
 
@@ -320,6 +444,8 @@ function buildCatalog(): {
       EM2: [382, 383, 380, 381, 386, 350],
       EM3: [6, 25, 150, 151, 94, 149],
       EM4: [249, 250, 197, 248, 251, 245],
+      XY1: [716, 717, 658, 700, 718, 719],
+      XY2: [],
       'EM-SP': [],
     };
     sarDexOverrides[setId].forEach((dexId, idx) => {
@@ -329,18 +455,24 @@ function buildCatalog(): {
       let holoStudio: HoloStudioMeta | undefined;
       if (setId === 'EM1' && dexId === 384) holoStudio = HOLO_STUDIO_CARDS['rayquaza-sar'];
       if (setId === 'EM1' && dexId === 376) holoStudio = HOLO_STUDIO_CARDS['metagross-sar'];
+      const kalosMega = setId === 'XY1' ? megaByDex.get(p.dexId)?.[0] : undefined;
 
       add({
         id: `${setId}-SAR-${p.dexId}`,
         dexId: p.dexId,
         setId,
-        zhName: `${zh} ex SAR`,
-        enName: `${p.enName} ex (Special Art Rare)`,
+        zhName: kalosMega ? `${kalosMega.zhName} SAR` : `${zh} ex SAR`,
+        enName: kalosMega ? `${kalosMega.tcgCardName} (Special Art Rare)` : `${p.enName} ex (Special Art Rare)`,
         rarity: 'SAR',
         popTier: p.popTier,
-        image: holoStudio ? `${holoStudio.basePath}/assets/background.webp` : (p.exImage || p.altImage || p.image),
-        tcgCardId: p.tcgCardId,
+        image: holoStudio
+          ? `${holoStudio.basePath}/assets/background.webp`
+          : kalosMega
+          ? kalosMega.fullArtImage
+          : (p.exImage || p.altImage || p.image),
+        tcgCardId: kalosMega ? kalosMega.fullArtCardId : p.tcgCardId,
         cardNumber: `${139 + idx}/114`,
+        isMega: Boolean(kalosMega) || undefined,
         holoStudio,
       });
     });
@@ -351,6 +483,8 @@ function buildCatalog(): {
       EM2: [382, 383, 385],
       EM3: [150, 6, 25],
       EM4: [249, 250, 197],
+      XY1: [716, 717, 718],
+      XY2: [],
       'EM-SP': [],
     };
     urDexOverrides[setId].forEach((dexId, idx) => {
@@ -358,21 +492,176 @@ function buildCatalog(): {
       if (!p) return;
       const zh = ZH_POKEMON_NAMES[p.dexId] || p.enName;
       const holoStudio = setId === 'EM1' && dexId === 384 ? HOLO_STUDIO_CARDS['rayquaza-ur'] : undefined;
+      const kalosMega = setId === 'XY1' ? megaByDex.get(p.dexId)?.[0] : undefined;
       add({
         id: `${setId}-UR-${p.dexId}`,
         dexId: p.dexId,
         setId,
-        zhName: `${zh} ex UR 黑金`,
-        enName: `${p.enName} ex (Gold Hyper Rare)`,
+        zhName: kalosMega ? `${kalosMega.zhName} UR 黑金` : `${zh} ex UR 黑金`,
+        enName: kalosMega ? `${kalosMega.tcgCardName} (Gold Hyper Rare)` : `${p.enName} ex (Gold Hyper Rare)`,
         rarity: 'UR',
         popTier: p.popTier,
-        image: holoStudio ? `${holoStudio.basePath}/assets/background.webp` : (p.exImage || p.image),
-        tcgCardId: p.tcgCardId,
+        image: holoStudio
+          ? `${holoStudio.basePath}/assets/background.webp`
+          : kalosMega
+          ? kalosMega.fullArtImage
+          : (p.exImage || p.image),
+        tcgCardId: kalosMega ? kalosMega.fullArtCardId : p.tcgCardId,
         cardNumber: `${145 + idx}/114`,
+        isMega: Boolean(kalosMega) || undefined,
         holoStudio,
       });
     });
   }
+
+  // 2B. Dedicated Mega Evolution Set XY2《超级进化：Mega 殿堂》
+  // Populate C / U / R from Kalos & Mega-line non-RR Pokémon sorted by popularity so EV matches EM1..EM4 & XY1
+  const xy2SupportCandidates = [...rawKalosPokemon, ...rawEmeraldPokemon]
+    .filter((p) => p.baseRarity !== 'RR')
+    .sort((a, b) => {
+      const rank = { S: 0, A: 1, B: 2, C: 3 };
+      const aKalos = a.dexId >= 650 ? 0 : 1;
+      const bKalos = b.dexId >= 650 ? 0 : 1;
+      return rank[a.popTier] - rank[b.popTier] || aKalos - bKalos || a.dexId - b.dexId;
+    });
+  const xy2BaseC = xy2SupportCandidates.filter((p) => p.baseRarity === 'C').slice(0, 26);
+  const xy2BaseU = xy2SupportCandidates.filter((p) => p.baseRarity === 'U').slice(0, 20);
+  const xy2BaseR = xy2SupportCandidates.filter((p) => p.baseRarity === 'R').slice(0, 14);
+  for (const p of [...xy2BaseC, ...xy2BaseU, ...xy2BaseR]) {
+    setCounters.XY2 += 1;
+    const zh = ZH_POKEMON_NAMES[p.dexId] || p.zhName || p.enName;
+    add({
+      id: `XY2-BASE-${p.dexId}`,
+      dexId: p.dexId,
+      setId: 'XY2',
+      zhName: zh,
+      enName: p.tcgCardName || p.enName,
+      rarity: p.baseRarity,
+      popTier: p.popTier,
+      image: p.image,
+      tcgCardId: p.tcgCardId,
+      cardNumber: `${String(setCounters.XY2).padStart(3, '0')}`,
+    });
+  }
+
+  // ALL 54 Mega & Primal Evolution Pokémon as XY2 RR hits!
+  rawMegaPokemon.forEach((m, idx) => {
+    add({
+      id: `XY2-MEGA-${m.formKey}`,
+      dexId: m.dexId,
+      setId: 'XY2',
+      zhName: m.zhName,
+      enName: m.tcgCardName,
+      rarity: 'RR',
+      popTier: m.popTier,
+      image: m.image,
+      tcgCardId: m.tcgCardId,
+      cardNumber: `M-${String(idx + 1).padStart(2, '0')}`,
+      isMega: true,
+    });
+  });
+
+  // XY2 ACE (2 Mega Stone / Primal Orb ACE cards)
+  const xy2AceMegas = [megaByFormKey.get('282-MEGA'), megaByFormKey.get('448-MEGA')].filter(Boolean) as RawMegaPokemon[];
+  xy2AceMegas.forEach((m, idx) => {
+    add({
+      id: `XY2-ACE-${idx + 1}`,
+      dexId: m.dexId,
+      setId: 'XY2',
+      zhName: idx === 0 ? `超级进化石核心 ACE (${m.zhName})` : `波导羁绊秘石 ACE (${m.zhName})`,
+      enName: `${m.tcgCardName} Mega Stone ACE`,
+      rarity: 'ACE',
+      popTier: idx === 0 ? 'A' : 'B',
+      image: m.image,
+      tcgCardId: m.tcgCardId,
+      cardNumber: `ACE-${idx + 1}`,
+      isMega: true,
+    });
+  });
+
+  // XY2 AR (12 iconic Mega-line & Kalos fan-favorite partner Pokémon ARs)
+  const xy2ArDex = [133, 280, 252, 255, 258, 359, 656, 653, 650, 4, 702, 374];
+  xy2ArDex.forEach((dexId, idx) => {
+    const p = pokemonByDex[dexId];
+    if (!p) return;
+    const zh = ZH_POKEMON_NAMES[dexId] || p.enName;
+    add({
+      id: `XY2-AR-${dexId}`,
+      dexId,
+      setId: 'XY2',
+      zhName: `${zh} 羁绊 AR`,
+      enName: `${p.enName} (Mega Bond AR)`,
+      rarity: 'AR',
+      popTier: p.popTier,
+      image: p.altImage || p.image,
+      tcgCardId: p.tcgCardId,
+      cardNumber: `${115 + idx}/114`,
+    });
+  });
+
+  // XY2 SR (14 Full Art Mega Evolution SR)
+  const xy2SrKeys = [
+    '6-MEGAX', '6-MEGAY', '384-MEGA', '382-PRIMAL', '383-PRIMAL',
+    '282-MEGA', '376-MEGA', '150-MEGA', '94-MEGA', '448-MEGA',
+    '658-MEGA', '718-MEGA', '719-MEGA', '248-MEGA',
+  ];
+  xy2SrKeys.forEach((fk, idx) => {
+    const m = megaByFormKey.get(fk);
+    if (!m) return;
+    add({
+      id: `XY2-SR-${m.formKey}`,
+      dexId: m.dexId,
+      setId: 'XY2',
+      zhName: `${m.zhName} SR`,
+      enName: `${m.tcgCardName} (Full Art SR)`,
+      rarity: 'SR',
+      popTier: m.popTier,
+      image: m.fullArtImage,
+      tcgCardId: m.fullArtCardId,
+      cardNumber: `${127 + idx}/114`,
+      isMega: true,
+    });
+  });
+
+  // XY2 SAR (6 Full Art Flagship Mega Evolution SAR)
+  const xy2SarKeys = ['384-MEGA', '6-MEGAX', '282-MEGA', '448-MEGA', '658-MEGA', '150-MEGA'];
+  xy2SarKeys.forEach((fk, idx) => {
+    const m = megaByFormKey.get(fk);
+    if (!m) return;
+    add({
+      id: `XY2-SAR-${m.formKey}`,
+      dexId: m.dexId,
+      setId: 'XY2',
+      zhName: `${m.zhName} SAR`,
+      enName: `${m.tcgCardName} (Special Art Rare)`,
+      rarity: 'SAR',
+      popTier: m.popTier,
+      image: m.fullArtImage,
+      tcgCardId: m.fullArtCardId,
+      cardNumber: `${141 + idx}/114`,
+      isMega: true,
+    });
+  });
+
+  // XY2 UR (3 Ultimate Shiny Gold Mega & Primal UR — Ancient Origins xy7-96/97/98!)
+  const xy2UrKeys = ['384-MEGA', '383-PRIMAL', '382-PRIMAL'];
+  xy2UrKeys.forEach((fk, idx) => {
+    const m = megaByFormKey.get(fk);
+    if (!m) return;
+    add({
+      id: `XY2-UR-${m.formKey}`,
+      dexId: m.dexId,
+      setId: 'XY2',
+      zhName: `${m.zhName} UR 黑金`,
+      enName: `${m.tcgCardName} (Gold Secret Rare)`,
+      rarity: 'UR',
+      popTier: 'S',
+      image: m.fullArtImage,
+      tcgCardId: m.fullArtCardId,
+      cardNumber: `${147 + idx}/114`,
+      isMega: true,
+    });
+  });
 
   // 3. High-Class Special Set EM-SP《对战开拓区：闪耀绿宝石》
   const topAll = [...rawPokemon].sort((a, b) => {

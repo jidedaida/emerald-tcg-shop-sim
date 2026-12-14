@@ -790,36 +790,29 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
 
     const loadTextures = async () => {
       try {
-        const tBack = await loader.loadAsync(CARD_BACK_IMAGE);
-        if (disposed) {
-          tBack.dispose();
-          return;
-        }
-        tBack.colorSpace = THREE.NoColorSpace;
-        tBack.anisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), 8);
-        texturesToDispose.push(tBack);
-        uniforms.tBack.value = tBack;
+        // Fetch both faces together. Track each successful load immediately, even
+        // when a sibling texture fails or the viewer closes before the last one.
+        const load = async (url: string) => {
+          const texture = await loader.loadAsync(url);
+          if (disposed) {
+            texture.dispose();
+          } else {
+            texture.colorSpace = THREE.NoColorSpace;
+            texture.anisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), 8);
+            texturesToDispose.push(texture);
+          }
+          return texture;
+        };
+        const front = holo
+          ? ['subject', 'background', 'text', 'lineart'].map((layer) => `${holo.basePath}/assets/${layer}.webp`)
+          : [tcgdexImg(card.image, 'high')];
+        const [back, ...layers] = await Promise.all([CARD_BACK_IMAGE, ...front].map(load));
+        if (disposed) return;
+        uniforms.tBack.value = back;
 
         let frontMat: THREE.ShaderMaterial;
         if (holo) {
-          const [tSubject, tBackground, tText, tLine] = await Promise.all([
-            loader.loadAsync(`${holo.basePath}/assets/subject.webp`),
-            loader.loadAsync(`${holo.basePath}/assets/background.webp`),
-            loader.loadAsync(`${holo.basePath}/assets/text.webp`),
-            loader.loadAsync(`${holo.basePath}/assets/lineart.webp`),
-          ]);
-          if (disposed) {
-            tSubject.dispose();
-            tBackground.dispose();
-            tText.dispose();
-            tLine.dispose();
-            return;
-          }
-          [tSubject, tBackground, tText, tLine].forEach((t) => {
-            t.colorSpace = THREE.NoColorSpace;
-            t.anisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), 8);
-            texturesToDispose.push(t);
-          });
+          const [tSubject, tBackground, tText, tLine] = layers;
           uniforms.tSubject = { value: tSubject };
           uniforms.tBackground = { value: tBackground };
           uniforms.tText = { value: tText };
@@ -831,15 +824,7 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
             side: THREE.FrontSide,
           });
         } else {
-          const tCard = await loader.loadAsync(tcgdexImg(card.image, 'high'));
-          if (disposed) {
-            tCard.dispose();
-            return;
-          }
-          tCard.colorSpace = THREE.NoColorSpace;
-          tCard.anisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), 8);
-          texturesToDispose.push(tCard);
-          uniforms.tCard = { value: tCard };
+          uniforms.tCard = { value: layers[0] };
           frontMat = new THREE.ShaderMaterial({
             uniforms,
             vertexShader: VERTEX_SHADER,
@@ -963,6 +948,7 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
       resize();
     };
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if (e.key === 'Escape') onClose();
       if (e.key === 'ArrowLeft') { curAutoMode = 'off'; setAutoMode('off'); targetY -= 0.25; }
       if (e.key === 'ArrowRight') { curAutoMode = 'off'; setAutoMode('off'); targetY += 0.25; }
@@ -1052,6 +1038,7 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
         <div className="pointer-events-none absolute inset-0 z-0 overflow-hidden">
           <img
             ref={backdropRef}
+            crossOrigin="anonymous"
             src={exBackdropUrl}
             alt=""
             className="h-full w-full object-cover transition-transform duration-100 ease-out"
@@ -1201,7 +1188,8 @@ export const HoloCard3DViewer: React.FC<Props> = ({ card, finish = 'normal', gra
               darkTheme ? 'text-slate-300' : 'bg-white/80 text-neutral-500'
             }`}
           >
-            LOADING 360° HOLOGRAPHIC STAGE...
+            {holo && <img src={`${holo.basePath}/assets/preview.webp`} alt={card.zhName} className="max-h-[60vh] max-w-full rounded-2xl" />}
+            <span className="absolute bottom-12 rounded bg-slate-950/85 p-2 text-white">正在加载全息卡面…</span>
           </div>
         )}
         {errorMsg && (

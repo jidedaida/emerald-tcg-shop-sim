@@ -50,7 +50,7 @@ export const GradingTab: React.FC<Props> = ({
             <p className="mt-1 text-xs text-slate-300">
               标准评级：<strong className="text-amber-300">${gradingCfg.fee} / {gradingCfg.days}天</strong> ·
               加急次日出分：<strong className="text-sky-300">${expeditedCfg.fee} / {expeditedCfg.days}天</strong> ·
-              概率分布：7分(8%·0.65x) / 8分(22%·0.85x) / 9分(46%·1.15x) /{' '}
+              未筛选新卡的平均分布：7分(8%·0.65x) / 8分(22%·0.85x) / 9分(46%·1.15x) /{' '}
               <strong>10分金标(22%·2.1x)</strong> /{' '}
               <strong className="text-amber-300">10分黑标(2%·4.5x)</strong>。
               <span className="ml-1 text-sky-300">

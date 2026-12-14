@@ -1,4 +1,4 @@
-export type SetId = 'EM1' | 'EM2' | 'EM3' | 'EM4' | 'EM-SP';
+export type SetId = 'EM1' | 'EM2' | 'EM3' | 'EM4' | 'XY1' | 'XY2' | 'EM-SP';
 
 export type Rarity =
   | 'C'
@@ -44,7 +44,7 @@ export interface HoloStudioMeta {
 
 export interface CardTemplate {
   id: string;
-  dexId: number; // 1..386 for Pokemon, 0 for Trainers/Items
+  dexId: number; // National Pokédex ID (#1..#386, #650..#721, Mega species), 0 for Trainers/Items
   setId: SetId;
   zhName: string;
   enName: string;
@@ -53,6 +53,7 @@ export interface CardTemplate {
   image: string; // TCGdex base url or preview webp
   tcgCardId: string;
   cardNumber: string;
+  isMega?: boolean;
   holoStudio?: HoloStudioMeta;
 }
 

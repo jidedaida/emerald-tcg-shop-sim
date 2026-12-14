@@ -40,9 +40,9 @@ export const PacksTab: React.FC<Props> = ({
   );
 
   return (
-    <div className="space-y-8">
+    <div className="flex flex-col gap-8">
       {/* Holo Card Studio Flagship Rare Showcase Banner */}
-      <section className="rounded-2xl border border-amber-400/30 bg-gradient-to-br from-slate-900 via-slate-900 to-emerald-950/50 p-5">
+      <section className="order-last sm:order-none rounded-2xl border border-amber-400/30 bg-gradient-to-br from-slate-900 via-slate-900 to-emerald-950/50 p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="flex items-center gap-2 text-xs font-black tracking-widest text-amber-300">
@@ -190,9 +190,11 @@ export const PacksTab: React.FC<Props> = ({
       <section>
         <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
           <div>
-            <h2 className="text-lg font-black text-white">扩展包采购中心（TCGdex 全 386 图鉴实时卡面）</h2>
+            <h2 className="text-lg font-black text-white">
+              扩展包采购中心<span className="hidden sm:inline">（绿宝石 386 + X/Y 卡洛斯 & Mega）</span>
+            </h2>
             <p className="text-xs text-slate-400">
-              整盒含日版 PTCG 保底（1 SR+、3 AR、4 RR、1 ACE、1 大师球闪、12% 双闪盒、0.5% 神包）且享 85 折批发
+              常规盒 85 折，保底 1 SR+、3 AR、4 RR、1 ACE、1 大师球闪。EM-SP 盒 9 折，保底 SAR 或 UR。
               {wholesaleDiscount > 0 ? ` + VIP 额外 -${Math.round(wholesaleDiscount * 100)}% 折上折` : ''}
             </p>
           </div>
@@ -224,7 +226,7 @@ export const PacksTab: React.FC<Props> = ({
                     </div>
                     {def.coverImage && (
                       <img
-                        src={def.coverImage}
+                        src={def.coverImage.replace('/high.webp', '/low.webp')}
                         alt={def.name}
                         className="h-20 w-14 rounded-lg object-cover ring-1 ring-slate-700 shrink-0"
                         loading="lazy"

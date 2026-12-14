@@ -6,8 +6,8 @@ interface State {
   errorMsg: string;
 }
 
-export class ErrorBoundary extends React.Component<{ children: React.ReactNode }, State> {
-  constructor(props: { children: React.ReactNode }) {
+export class ErrorBoundary extends React.Component<{ children: React.ReactNode; fallback?: React.ReactNode }, State> {
+  constructor(props: { children: React.ReactNode; fallback?: React.ReactNode }) {
     super(props);
     this.state = { hasError: false, errorMsg: '' };
   }
@@ -24,6 +24,8 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
       return this.props.children;
     }
 
+    if (this.props.fallback !== undefined) return this.props.fallback;
+
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-950 p-6 text-slate-100">
         <div className="w-full max-w-md rounded-2xl border border-rose-500/40 bg-slate-900 p-6 text-center shadow-2xl">
@@ -32,7 +34,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
           </div>
           <h1 className="mt-4 text-base font-black text-white">页面遇到意外渲染异常</h1>
           <p className="mt-2 text-xs text-slate-400">
-            你的卡店存档保存在浏览器本地存储中不会丢失，点击下方按钮即可重新加载恢复。
+            点击下方按钮重新加载上次成功保存的进度。
           </p>
           {this.state.errorMsg && (
             <pre className="mt-3 max-h-28 overflow-auto rounded-lg bg-slate-950 p-2.5 text-left font-mono text-[10px] text-rose-300">

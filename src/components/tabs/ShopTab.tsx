@@ -211,7 +211,7 @@ export const ShopTab: React.FC<Props> = ({
             货架空空如也！点击上方「自动上架高价闲置卡」或前往【卡册库存】挑选卡牌上架。
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-2 sm:gap-3.5 md:grid-cols-3 lg:grid-cols-4">
             {state.shelf.map((listing) => {
               const card = cardByUid.get(listing.cardUid);
               if (!card) return null;
@@ -230,8 +230,8 @@ export const ShopTab: React.FC<Props> = ({
                   compact
                   onInspect3D={() => onInspect3D({ card: tpl, finish: card.finish, grade: card.grade })}
                   footer={
-                    <div className="space-y-2 border-t border-slate-800 pt-2">
-                      <div className="flex items-center justify-between text-xs">
+                    <div className="space-y-1.5 sm:space-y-2 border-t border-slate-800 pt-1.5 sm:pt-2">
+                      <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] sm:text-xs">
                         <span className={`font-bold ${fb.color}`}>
                           <span aria-hidden="true" className="mr-0.5">{tierShape}</span>
                           {fb.label}
@@ -241,8 +241,8 @@ export const ShopTab: React.FC<Props> = ({
                         </span>
                       </div>
                       {fb.lockedWarning && (
-                        <div className="flex items-center gap-1 rounded-lg bg-amber-500/15 px-2 py-1 text-xs text-amber-200">
-                          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                        <div className="flex items-start gap-1 rounded-lg bg-amber-500/15 px-1.5 py-1 text-[10px] leading-tight sm:px-2 sm:text-xs text-amber-200">
+                          <AlertTriangle className="mt-0.5 h-3 w-3 sm:h-3.5 sm:w-3.5 shrink-0" />
                           <span>{fb.lockedWarning}（建议先放展柜攒声望）</span>
                         </div>
                       )}
@@ -254,17 +254,17 @@ export const ShopTab: React.FC<Props> = ({
                         step={0.01}
                         value={listing.priceRatio}
                         onChange={(e) => onUpdateShelfPrice(listing.cardUid, Number(e.target.value))}
-                        className="h-6 w-full cursor-pointer accent-emerald-400"
+                        className="h-5 sm:h-6 w-full cursor-pointer accent-emerald-400"
                       />
-                      <div className="flex items-center justify-between text-xs text-slate-300">
-                        <span>
+                      <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] sm:text-xs text-slate-300">
+                        <span className="truncate">
                           市价 ${mPrice.toFixed(2)} ×{' '}
                           <strong className="text-white">{Math.round(listing.priceRatio * 100)}%</strong>
                         </span>
                         <button
                           type="button"
                           onClick={() => onUnlist(listing.cardUid)}
-                          className="min-h-[34px] cursor-pointer rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 py-1 text-xs font-bold text-rose-300 hover:bg-rose-500/20 transition"
+                          className="min-h-[28px] sm:min-h-[34px] cursor-pointer rounded-lg border border-rose-500/35 bg-rose-500/10 px-2 sm:px-2.5 py-0.5 sm:py-1 text-[10px] sm:text-xs font-bold text-rose-300 hover:bg-rose-500/20 transition"
                         >
                           下架
                         </button>
