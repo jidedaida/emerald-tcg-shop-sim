@@ -1,9 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef } from 'react';
 import type { CardTemplate, Finish, GradeRank, Rarity } from '../types';
 import { tcgdexImg } from '../data/catalog';
 import { getPokemonTypeMeta } from '../data/pokemonTypes';
 import { FINISH_LABELS } from '../engine/economy';
 import { createCardSpringController, type CardSpringController } from '../utils/cardSpring';
+import { CardArtImage } from './CardArtImage';
 
 interface Props {
   card: CardTemplate;
@@ -62,13 +63,8 @@ export const CardTile: React.FC<Props> = React.memo(({
   onInspect3D,
   footer,
 }) => {
-  const [imgErr, setImgErr] = useState(false);
   const cardRef = useRef<HTMLDivElement>(null);
   const springRef = useRef<CardSpringController | null>(null);
-
-  useEffect(() => {
-    setImgErr(false);
-  }, [card.id]);
 
   useEffect(() => {
     const ctrl = createCardSpringController(() => cardRef.current, 0.28);
@@ -105,12 +101,12 @@ export const CardTile: React.FC<Props> = React.memo(({
         <div className="ptcg-card__front">
           {card.holoStudio ? (
             compact ? (
-              <img
-                src={`${card.holoStudio.basePath}/assets/preview.webp`}
+              <CardArtImage
+                src={`${card.holoStudio.basePath}/assets/preview-thumb.webp`}
                 alt={card.zhName}
-                draggable={false}
-                className="h-full w-full object-cover"
-                loading="lazy"
+                fallbackBadge={`#${String(card.dexId).padStart(3, '0')}`}
+                fallbackTitle={card.zhName}
+                fallbackSubtitle={card.enName}
               />
             ) : (
               <div className="relative h-full w-full overflow-hidden">
@@ -137,21 +133,14 @@ export const CardTile: React.FC<Props> = React.memo(({
                 />
               </div>
             )
-          ) : !imgErr ? (
-            <img
+          ) : (
+            <CardArtImage
               src={tcgdexImg(card.image, compact ? 'low' : 'high')}
               alt={card.zhName}
-              draggable={false}
-              onError={() => setImgErr(true)}
-              className="h-full w-full object-cover"
-              loading="lazy"
+              fallbackBadge={`#${String(card.dexId).padStart(3, '0')}`}
+              fallbackTitle={card.zhName}
+              fallbackSubtitle={card.enName}
             />
-          ) : (
-            <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-b from-slate-800 to-slate-950 p-3 text-center">
-              <div className="text-xs font-mono text-slate-400">#{String(card.dexId).padStart(3, '0')}</div>
-              <div className="mt-1 text-sm font-bold text-white">{card.zhName}</div>
-              <div className="mt-0.5 text-xs text-slate-400">{card.enName}</div>
-            </div>
           )}
 
           {/* Compact studio previews already include the foil treatment. */}

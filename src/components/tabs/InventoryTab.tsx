@@ -39,66 +39,96 @@ export const InventoryTab: React.FC<Props> = ({
   const [stackIdentical, setStackIdentical] = useState(true);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
 
-  const filtered = useMemo(() => {
+  const { displayItems, matchedCount, totalFilteredValue } = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return state.inventory
-      .filter((c) => {
-        const tpl = CATALOG.byId[c.templateId];
-        if (!tpl) return false;
-        if (setFilter !== 'ALL' && tpl.setId !== setFilter) return false;
-        if (rarityFilter === 'HIGH') {
-          if (RARITY_ORDER[tpl.rarity] < RARITY_ORDER.RR && c.finish !== 'masterball') return false;
-        } else if (rarityFilter === 'GRADED') {
-          if (c.grade === 'NONE') return false;
-        } else if (rarityFilter === 'UNLISTED') {
-          if (listedUidSet.has(c.uid) || c.inDisplayCase) return false;
-        } else if (rarityFilter !== 'ALL') {
-          if (tpl.rarity !== rarityFilter) return false;
-        }
-        if (q) {
-          const match =
-            tpl.zhName.toLowerCase().includes(q) ||
-            tpl.enName.toLowerCase().includes(q) ||
-            String(tpl.dexId).includes(q);
-          if (!match) return false;
-        }
-        return true;
-      })
-      .sort((a, b) => {
-        const ta = CATALOG.byId[a.templateId];
-        const tb = CATALOG.byId[b.templateId];
-        if (sortBy === 'price') return getCardMarketPrice(b, state.activeEvent) - getCardMarketPrice(a, state.activeEvent);
-        if (sortBy === 'rarity') return RARITY_ORDER[tb.rarity] - RARITY_ORDER[ta.rarity];
-        return ta.dexId - tb.dexId;
-      });
-  }, [state.inventory, setFilter, rarityFilter, query, sortBy, state.activeEvent, listedUidSet]);
+    let count = 0;
+    let totalVal = 0;
 
-  const displayItems = useMemo(() => {
-    if (!stackIdentical) {
-      return filtered.map((card) => ({ card, count: 1 }));
-    }
-    const groups = new Map<string, { card: OwnedCard; count: number }>();
-    for (const c of filtered) {
-      const status = listedUidSet.has(c.uid) ? 'L' : c.inDisplayCase ? 'D' : 'I';
-      // Don't collapse individually listed or display-case cards so controls stay unambiguous
-      const key =
-        status !== 'I' || c.grade !== 'NONE'
-          ? `u:${c.uid}`
-          : `${c.templateId}:${c.finish}:${c.grade}`;
-      const existing = groups.get(key);
-      if (existing) {
-        existing.count += 1;
+    type SortableItem = {
+      card: OwnedCard;
+      count: number;
+      unitPrice: number;
+      rarityOrder: number;
+      dexId: number;
+    };
+
+    const items: SortableItem[] = [];
+    const groups = stackIdentical ? new Map<string, SortableItem>() : null;
+
+    for (let i = 0; i < state.inventory.length; i++) {
+      const c = state.inventory[i];
+      const tpl = CATALOG.byId[c.templateId];
+      if (!tpl) continue;
+      if (setFilter !== 'ALL' && tpl.setId !== setFilter) continue;
+
+      const isListed = listedUidSet.has(c.uid);
+      if (rarityFilter === 'HIGH') {
+        if (RARITY_ORDER[tpl.rarity] < RARITY_ORDER.RR && c.finish !== 'masterball') continue;
+      } else if (rarityFilter === 'GRADED') {
+        if (c.grade === 'NONE') continue;
+      } else if (rarityFilter === 'UNLISTED') {
+        if (isListed || c.inDisplayCase) continue;
+      } else if (rarityFilter !== 'ALL') {
+        if (tpl.rarity !== rarityFilter) continue;
+      }
+
+      if (q) {
+        const match =
+          tpl.zhName.toLowerCase().includes(q) ||
+          tpl.enName.toLowerCase().includes(q) ||
+          String(tpl.dexId).includes(q);
+        if (!match) continue;
+      }
+
+      const unitPrice = getCardMarketPrice(c, state.activeEvent);
+      count += 1;
+      totalVal += unitPrice;
+
+      if (groups) {
+        // Keep individually listed, display-case, or graded cards ungrouped with their exact UIDs
+        const key =
+          isListed || c.inDisplayCase || c.grade !== 'NONE'
+            ? `u:${c.uid}`
+            : `${c.templateId}:${c.finish}`;
+        const existing = groups.get(key);
+        if (existing) {
+          existing.count += 1;
+        } else {
+          const entry: SortableItem = {
+            card: c,
+            count: 1,
+            unitPrice,
+            rarityOrder: RARITY_ORDER[tpl.rarity],
+            dexId: tpl.dexId,
+          };
+          groups.set(key, entry);
+          items.push(entry);
+        }
       } else {
-        groups.set(key, { card: c, count: 1 });
+        items.push({
+          card: c,
+          count: 1,
+          unitPrice,
+          rarityOrder: RARITY_ORDER[tpl.rarity],
+          dexId: tpl.dexId,
+        });
       }
     }
-    return Array.from(groups.values());
-  }, [filtered, stackIdentical, listedUidSet]);
 
-  const totalFilteredValue = useMemo(
-    () => filtered.reduce((s, c) => s + getCardMarketPrice(c, state.activeEvent), 0),
-    [filtered, state.activeEvent]
-  );
+    if (sortBy === 'price') {
+      items.sort((a, b) => b.unitPrice - a.unitPrice || b.rarityOrder - a.rarityOrder || a.dexId - b.dexId);
+    } else if (sortBy === 'rarity') {
+      items.sort((a, b) => b.rarityOrder - a.rarityOrder || b.unitPrice - a.unitPrice || a.dexId - b.dexId);
+    } else {
+      items.sort((a, b) => a.dexId - b.dexId || b.unitPrice - a.unitPrice);
+    }
+
+    return {
+      displayItems: items,
+      matchedCount: count,
+      totalFilteredValue: totalVal,
+    };
+  }, [state.inventory, setFilter, rarityFilter, query, sortBy, stackIdentical, state.activeEvent, listedUidSet]);
 
   const visibleSlice = displayItems.slice(0, visibleCount);
   const remaining = displayItems.length - visibleSlice.length;
@@ -205,7 +235,7 @@ export const InventoryTab: React.FC<Props> = ({
           </div>
 
           <div className="text-xs font-mono text-slate-400">
-            匹配 <strong className="text-white">{filtered.length}</strong> 张 · 估值{' '}
+            匹配 <strong className="text-white">{matchedCount}</strong> 张 · 估值{' '}
             <strong className="text-emerald-400">${totalFilteredValue.toFixed(2)}</strong>
           </div>
         </div>

@@ -13,14 +13,14 @@ export function downloadSave(json: string, filename: string) {
 
 export function SaveRecovery({ failure, onRestore }: {
   failure: Extract<LoadResult, { ok: false }>;
-  onRestore: (state: GameState) => void;
+  onRestore: (state: GameState, revision: number) => void;
 }) {
   const [error, setError] = useState(failure.error);
   const [json, setJson] = useState('');
   const restore = (state: GameState) => {
     if (!window.confirm('此操作将替换当前本地存档。请先导出原始数据，确定继续？')) return;
     const result = saveGameState(state);
-    if (result.ok) onRestore(state);
+    if (result.ok) onRestore(state, result.revision ?? 1);
     else setError('写入失败，请检查存储权限或剩余空间。');
   };
 

@@ -54,6 +54,7 @@ export interface CardTemplate {
   tcgCardId: string;
   cardNumber: string;
   isMega?: boolean;
+  legacy?: boolean;
   holoStudio?: HoloStudioMeta;
 }
 
@@ -107,6 +108,8 @@ export interface SealedBoxLot {
   boughtDay: number;
   boughtPrice: number;
   unlockedLaterAtBuy: number;
+  /** 2 = unlock-progression set order; undefined/1 = legacy release-index order preserved for pre-existing lots */
+  orderVersion?: number;
 }
 
 export interface MarketEvent {
@@ -116,6 +119,7 @@ export interface MarketEvent {
   targetSet?: SetId;
   targetRarities?: Rarity[];
   targetDexIds?: number[];
+  targetMega?: boolean;
   multiplier: number;
   startDay: number;
   endDay: number;
@@ -214,4 +218,7 @@ export interface GameState {
   lastDaySummary: DaySummary | null;
   recentSummaries: DaySummary[];
   upgrades: UpgradeState;
+  catalogVersion?: string;
+  /** Ambiguous legacy template IDs (e.g. EM-SP-ACE-1/2) awaiting player era confirmation */
+  pendingIdentityResolutions?: string[];
 }

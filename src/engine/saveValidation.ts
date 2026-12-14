@@ -37,6 +37,7 @@ function validateEvent(event: MarketEvent) {
   if (event.targetSet !== undefined) check(setId(event.targetSet));
   if (event.targetDexIds !== undefined) check(Array.isArray(event.targetDexIds) && event.targetDexIds.every(dexId));
   if (event.targetRarities !== undefined) check(Array.isArray(event.targetRarities) && event.targetRarities.every(rarity));
+  if (event.targetMega !== undefined) check(typeof event.targetMega === 'boolean');
 }
 
 function validateSummary(summary: DaySummary) {
@@ -106,7 +107,8 @@ export function validateGameState(s: GameState) {
   const lots = new Set<string>();
   for (const lot of s.sealedBoxLots) {
     check(id(lot.id) && !lots.has(lot.id) && setId(lot.setId) && day(lot.boughtDay) &&
-      number(lot.boughtPrice) && lot.boughtPrice >= 0 && count(lot.unlockedLaterAtBuy));
+      number(lot.boughtPrice) && lot.boughtPrice >= 0 && count(lot.unlockedLaterAtBuy) &&
+      (lot.orderVersion === undefined || count(lot.orderVersion, 1, 10)));
     lots.add(lot.id);
   }
   check(s.discoveredDex.every(dexId) && s.discoveredCards.every(template) && s.claimedAchievements.every(id));
@@ -114,6 +116,11 @@ export function validateGameState(s: GameState) {
     const parts = key.split(':');
     return parts.length === 2 && template(parts[0]) && finish(parts[1]);
   }));
+  if (s.catalogVersion !== undefined) check(id(s.catalogVersion));
+  if (s.pendingIdentityResolutions !== undefined) {
+    check(Array.isArray(s.pendingIdentityResolutions) &&
+      s.pendingIdentityResolutions.every((k) => k === 'EM-SP-ACE-1' || k === 'EM-SP-ACE-2'));
+  }
   validateEvent(s.activeEvent);
   validateEvent(s.nextEvent);
   if (s.lastDaySummary !== null) validateSummary(s.lastDaySummary);

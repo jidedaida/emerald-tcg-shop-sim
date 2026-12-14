@@ -10,6 +10,7 @@ import {
   getSealedBoxMarketPrice,
   isSetUnlocked,
 } from '../../engine/economy';
+import { CardArtImage } from '../CardArtImage';
 import { CardTile } from '../CardTile';
 
 interface Props {
@@ -225,12 +226,16 @@ export const PacksTab: React.FC<Props> = ({
                       <p className="mt-0.5 text-xs text-slate-400">{def.subtitle}</p>
                     </div>
                     {def.coverImage && (
-                      <img
-                        src={def.coverImage.replace('/high.webp', '/low.webp')}
-                        alt={def.name}
-                        className="h-20 w-14 rounded-lg object-cover ring-1 ring-slate-700 shrink-0"
-                        loading="lazy"
-                      />
+                      <div className="h-20 w-14 overflow-hidden rounded-lg ring-1 ring-slate-700 shrink-0 bg-slate-950">
+                        <CardArtImage
+                          src={def.coverImage.replace('/high.webp', '/low.webp')}
+                          alt={def.name}
+                          fallbackBadge={def.id}
+                          fallbackTitle={def.id}
+                          className="h-full w-full object-cover"
+                          fallbackClassName="flex h-full w-full flex-col items-center justify-center bg-slate-900 p-1 text-center"
+                        />
+                      </div>
                     )}
                   </div>
 

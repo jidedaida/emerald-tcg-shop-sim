@@ -8,4 +8,4 @@ __pycache__/
 *.pyc
 *.tsbuildinfo
 # Source lossless PNG exports (runtime serves compressed WebP from public/holo-cards/)
-holo-cards/
+/holo-cards/

@@ -13,7 +13,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { ACTIVE_DEX_COUNT, CATALOG, SET_DEFINITIONS } from './data/catalog';
+import { ACTIVE_DEX_COUNT, AMBIGUOUS_EMSP_ACE_MAP, CATALOG, SET_DEFINITIONS } from './data/catalog';
 import {
   ACHIEVEMENTS,
   acceptVipOffer,
@@ -27,6 +27,7 @@ import {
   getExpeditedGradingConfig,
   getGradingConfig,
   getOptimalRatioForCard,
+  getPreMigrationBackup,
   getSealedBoxLotMarketPrice,
   getShelfCapacity,
   getShopLevel,
@@ -35,6 +36,7 @@ import {
   loadGameState,
   openBoosterBox,
   openLoosePack,
+  resolveAmbiguousCardIdentity,
   SHOP_LEVEL_THRESHOLDS,
   SHOP_TITLES,
   simulateShopDay,
@@ -62,6 +64,7 @@ const ShopTab = lazy(() => import('./components/tabs/ShopTab').then((m) => ({ de
 const InventoryTab = lazy(() => import('./components/tabs/InventoryTab').then((m) => ({ default: m.InventoryTab })));
 const GradingTab = lazy(() => import('./components/tabs/GradingTab').then((m) => ({ default: m.GradingTab })));
 const DexTab = lazy(() => import('./components/tabs/DexTab').then((m) => ({ default: m.DexTab })));
+const DexDetailModal = lazy(() => import('./components/tabs/DexTab').then((m) => ({ default: m.DexDetailModal })));
 const UpgradesTab = lazy(() => import('./components/tabs/UpgradesTab').then((m) => ({ default: m.UpgradesTab })));
 const HoloCard3DViewer = lazy(() => import('./components/HoloCard3DViewer'));
 const PackOpener = lazy(() => import('./components/PackOpener'));
@@ -77,13 +80,29 @@ interface CashDeltaPop {
 export default function App() {
   const [loaded, setLoaded] = useState(loadGameState);
   if (!loaded.ok) {
-    return <SaveRecovery failure={loaded} onRestore={(state) => setLoaded({ ok: true, state })} />;
+    return (
+      <SaveRecovery
+        failure={loaded}
+        onRestore={(state, revision) => setLoaded({ ok: true, state, revision, migrated: false })}
+      />
+    );
   }
-  return <Game initial={loaded.state} />;
+  return <Game initial={loaded.state} initialRevision={loaded.revision} />;
 }
 
-function Game({ initial }: { initial: GameState }) {
-  const { state, setState, saveFailed, retrySave } = useGameSave(initial);
+function Game({ initial, initialRevision }: { initial: GameState; initialRevision: number }) {
+  const {
+    state,
+    setState,
+    commitImportedState,
+    saveFailed,
+    readOnly,
+    conflictNotice,
+    reloadAndTakeOver,
+    retrySave,
+  } = useGameSave(initial, initialRevision);
+  const settledSessionsRef = useRef(new WeakSet<object>());
+  const [selectedDexId, setSelectedDexId] = useState<number | null>(null);
   // Start the renderer alongside the opener, but only for a paid, animated session.
   // The lazy component handles a rejected chunk via the local recovery boundary.
   useEffect(() => {
@@ -219,8 +238,49 @@ function Game({ initial }: { initial: GameState }) {
   // ==========================================
   // ACTIONS
   // ==========================================
+  const ensureWritable = (): boolean => {
+    if (!readOnly) return true;
+    packSfx.playUiError();
+    showToast('当前页为只读模式，请先点击顶部「重新加载最新进度并接管」后再操作', 'warning');
+    return false;
+  };
+
+  const handleTakeOverTab = () => {
+    const res = reloadAndTakeOver();
+    if (!res.ok) {
+      packSfx.playUiError();
+      showToast(`重新加载失败：${res.error}`, 'warning');
+      return;
+    }
+    packSfx.playUiConfirm();
+    showToast(`已同步最新进度（Day ${res.state.day}）并接管写入权限！`, 'success');
+  };
+
+  const handleResolveAmbiguousAce = (
+    ambiguousId: 'EM-SP-ACE-1' | 'EM-SP-ACE-2',
+    choice: 'legacy' | 'xy'
+  ) => {
+    if (!ensureWritable()) return;
+    const ok = setState((prev) => resolveAmbiguousCardIdentity(prev, ambiguousId, choice));
+    if (!ok) return;
+    const label =
+      choice === 'legacy'
+        ? AMBIGUOUS_EMSP_ACE_MAP[ambiguousId].legacyLabel
+        : AMBIGUOUS_EMSP_ACE_MAP[ambiguousId].xyLabel;
+    packSfx.playUiConfirm();
+    showToast(`已确认 ${ambiguousId} 为「${label}」并完成迁移！`, 'success');
+  };
+
+  const handleExportPreMigrationBackup = () => {
+    const backup = getPreMigrationBackup();
+    const content = backup ?? exportGameStateJson(state);
+    packSfx.playUiConfirm();
+    downloadSave(content, 'emerald-pre-migration-original.json');
+    showToast('已导出迁移前原始存档备份！', 'success');
+  };
+
   const handleBuyLoosePack = (setId: SetId) => {
-    if (state.pendingOpening) return;
+    if (!ensureWritable() || state.pendingOpening) return;
     const def = SET_DEFINITIONS.find((s) => s.id === setId)!;
     if (state.cash < def.packPrice) {
       showToast(`资金不足！需要 $${def.packPrice.toFixed(2)}`);
@@ -237,7 +297,7 @@ function Game({ initial }: { initial: GameState }) {
   };
 
   const handleBuyBox = (setId: SetId) => {
-    if (state.pendingOpening) return;
+    if (!ensureWritable() || state.pendingOpening) return;
     const def = SET_DEFINITIONS.find((s) => s.id === setId)!;
     const cost = Math.round(def.boxPrice * (1 - wholesaleDiscount) * 100) / 100;
     if (state.cash < cost) {
@@ -256,7 +316,7 @@ function Game({ initial }: { initial: GameState }) {
   };
 
   const handleBuySealedBox = (setId: SetId) => {
-    if (state.pendingOpening) return;
+    if (!ensureWritable() || state.pendingOpening) return;
     const def = SET_DEFINITIONS.find((s) => s.id === setId)!;
     const cost = Math.round(def.boxPrice * (1 - wholesaleDiscount) * 100) / 100;
     if (state.cash < cost) {
@@ -264,7 +324,7 @@ function Game({ initial }: { initial: GameState }) {
       return;
     }
     const newLot = createSealedBoxLot(setId, cost, state);
-    setState((prev) => ({
+    const ok = setState((prev) => ({
       ...prev,
       cash: Math.round((prev.cash - cost) * 100) / 100,
       sealedBoxes: {
@@ -273,11 +333,12 @@ function Game({ initial }: { initial: GameState }) {
       },
       sealedBoxLots: [...(prev.sealedBoxLots ?? []), newLot],
     }));
+    if (!ok) return;
     showToast(`已封存 1 盒 ${def.id} 至绝版冷库（-$${cost.toFixed(2)}），持有满 3 天后开始享受绝版升值！`);
   };
 
   const handleRipSealedBox = (setId: SetId) => {
-    if (state.pendingOpening) return;
+    if (!ensureWritable() || state.pendingOpening) return;
     const lots = (state.sealedBoxLots ?? []).filter((l) => l.setId === setId);
     if (lots.length === 0) return;
     // Rip newest lot first so older appreciating lots keep maturing!
@@ -298,14 +359,14 @@ function Game({ initial }: { initial: GameState }) {
   };
 
   const handleSellSealedBox = (setId: SetId) => {
-    if (state.pendingOpening) return;
+    if (!ensureWritable() || state.pendingOpening) return;
     const lots = (state.sealedBoxLots ?? []).filter((l) => l.setId === setId);
     if (lots.length === 0) return;
     // Sell oldest (most matured) lot first!
     const oldest = [...lots].sort((a, b) => a.boughtDay - b.boughtDay)[0];
     const { price, mult, heldDays, isMatured } = getSealedBoxLotMarketPrice(oldest, state);
     const repGain = isMatured && price > oldest.boughtPrice ? 20 : 0;
-    setState((prev) => ({
+    const ok = setState((prev) => ({
       ...prev,
       cash: Math.round((prev.cash + price) * 100) / 100,
       totalRevenue: Math.round((prev.totalRevenue + price) * 100) / 100,
@@ -317,6 +378,7 @@ function Game({ initial }: { initial: GameState }) {
       },
       sealedBoxLots: (prev.sealedBoxLots ?? []).filter((l) => l.id !== oldest.id),
     }));
+    if (!ok) return;
     showToast(
       isMatured
         ? `持有 ${heldDays} 天的 ${setId} 未拆盒按 ${Math.round(mult * 100)}% 售出：+$${price.toFixed(2)}！`
@@ -326,7 +388,8 @@ function Game({ initial }: { initial: GameState }) {
 
   const handleFinishOpening = (keepCards: OwnedCard[], bulkSoldCash: number) => {
     const session = state.pendingOpening;
-    if (!session) return;
+    if (!session || settledSessionsRef.current.has(session)) return;
+    if (!ensureWritable()) return;
     const allPulled = session.packs.flatMap((p) => p.cards);
     const settled = setState((prev) => {
       if (prev.pendingOpening !== session) return prev;
@@ -356,6 +419,7 @@ function Game({ initial }: { initial: GameState }) {
       };
     });
     if (!settled) return;
+    settledSessionsRef.current.add(session);
     showToast(
       bulkSoldCash > 0
         ? `入库 ${keepCards.length} 张卡，Bulk 快卖回血 +$${bulkSoldCash.toFixed(2)}！`
@@ -364,6 +428,7 @@ function Game({ initial }: { initial: GameState }) {
   };
 
   const handleListOnShelf = (card: OwnedCard, customRatio?: number) => {
+    if (!ensureWritable()) return;
     if (state.shelf.length >= shelfCap) {
       showToast(`货架已满 (${shelfCap} 格)！请在“升级”中扩容货架或先下架旧卡`);
       return;
@@ -381,6 +446,7 @@ function Game({ initial }: { initial: GameState }) {
   };
 
   const handleUnlist = (uid: string) => {
+    if (!ensureWritable()) return;
     setState((prev) => ({
       ...prev,
       shelf: prev.shelf.filter((s) => s.cardUid !== uid),
@@ -388,6 +454,7 @@ function Game({ initial }: { initial: GameState }) {
   };
 
   const handleUpdateShelfPrice = (uid: string, ratio: number) => {
+    if (!ensureWritable()) return;
     setState((prev) => ({
       ...prev,
       shelf: prev.shelf.map((s) => (s.cardUid === uid ? { ...s, priceRatio: ratio } : s)),
@@ -395,6 +462,7 @@ function Game({ initial }: { initial: GameState }) {
   };
 
   const handleQuickListTopCards = () => {
+    if (!ensureWritable()) return;
     const freeSlots = shelfCap - state.shelf.length;
     if (freeSlots <= 0) {
       showToast('货架已满！');
@@ -408,7 +476,7 @@ function Game({ initial }: { initial: GameState }) {
       showToast('没有可上架的闲置卡牌');
       return;
     }
-    setState((prev) => ({
+    const ok = setState((prev) => ({
       ...prev,
       shelf: [
         ...prev.shelf,
@@ -421,11 +489,13 @@ function Game({ initial }: { initial: GameState }) {
         })),
       ],
     }));
+    if (!ok) return;
     showToast(`已自动将 ${candidates.length} 张最高估值卡牌摆上货架！`);
   };
 
   const handleSmartPriceAll = () => {
-    setState((prev) => ({
+    if (!ensureWritable()) return;
+    const ok = setState((prev) => ({
       ...prev,
       shelf: prev.shelf.map((l) => {
         const c = cardByUid.get(l.cardUid);
@@ -433,10 +503,12 @@ function Game({ initial }: { initial: GameState }) {
         return { ...l, priceRatio: getOptimalRatioForCard(c, displayStats.repToleranceBonus) };
       }),
     }));
+    if (!ok) return;
     showToast('已按各客群 Logistic 最优溢价点重新标价！');
   };
 
   const handleToggleDisplayCase = (card: OwnedCard) => {
+    if (!ensureWritable()) return;
     if (listedUidSet.has(card.uid)) {
       showToast('请先将该卡从零售货架下架');
       return;
@@ -457,21 +529,24 @@ function Game({ initial }: { initial: GameState }) {
   };
 
   const handleQuickSellCard = (card: OwnedCard) => {
+    if (!ensureWritable()) return;
     if (card.inDisplayCase) {
       showToast('展示柜锁定卡无法直接快卖');
       return;
     }
     const val = getBulkSellPrice(card, state.activeEvent);
-    setState((prev) => ({
+    const ok = setState((prev) => ({
       ...prev,
       cash: Math.round((prev.cash + val) * 100) / 100,
       inventory: prev.inventory.filter((c) => c.uid !== card.uid),
       shelf: prev.shelf.filter((s) => s.cardUid !== card.uid),
     }));
+    if (!ok) return;
     showToast(`按 65% 快卖成交 +$${val.toFixed(2)}`);
   };
 
   const handleBulkClearCommons = () => {
+    if (!ensureWritable()) return;
     const keepOneSeen = new Set<string>();
     const toSell: OwnedCard[] = [];
     for (const c of state.inventory) {
@@ -493,15 +568,17 @@ function Game({ initial }: { initial: GameState }) {
     }
     const sellIds = new Set(toSell.map((x) => x.uid));
     const cashGain = Math.round(toSell.reduce((s, c) => s + getBulkSellPrice(c, state.activeEvent), 0) * 100) / 100;
-    setState((prev) => ({
+    const ok = setState((prev) => ({
       ...prev,
       cash: Math.round((prev.cash + cashGain) * 100) / 100,
       inventory: prev.inventory.filter((c) => !sellIds.has(c.uid)),
     }));
+    if (!ok) return;
     showToast(`Bulk 清理 ${toSell.length} 张普通卡，回笼现金 +$${cashGain.toFixed(2)}！`);
   };
 
   const handleSubmitGrading = (card: OwnedCard, expedited = false) => {
+    if (!ensureWritable()) return;
     if (card.grade !== 'NONE') return;
     if (card.inDisplayCase || listedUidSet.has(card.uid)) {
       showToast('请先将该卡从货架/展示柜取下再送检');
@@ -514,7 +591,7 @@ function Game({ initial }: { initial: GameState }) {
       showToast(`资金不足！${expedited ? '加急' : '标准'}评级费需要 $${fee}`);
       return;
     }
-    setState((prev) => ({
+    const ok = setState((prev) => ({
       ...prev,
       cash: Math.round((prev.cash - fee) * 100) / 100,
       freeGradingVouchers: useVoucher ? Math.max(0, prev.freeGradingVouchers - 1) : prev.freeGradingVouchers,
@@ -531,6 +608,7 @@ function Game({ initial }: { initial: GameState }) {
         },
       ],
     }));
+    if (!ok) return;
     showToast(
       useVoucher
         ? `已使用免费评级券寄出送检，第 ${state.day + cfg.days} 天清晨开盒出分！`
@@ -539,9 +617,9 @@ function Game({ initial }: { initial: GameState }) {
   };
 
   const handleAdvanceDay = () => {
-    if (state.pendingOpening || state.pendingGradingReveals.length) return;
+    if (!ensureWritable() || state.pendingOpening || state.pendingGradingReveals.length) return;
     const next = simulateShopDay(state);
-    setState(next);
+    if (!setState(next)) return;
     const sum = next.lastDaySummary!;
     if (sum.sales.length > 0) {
       packSfx.playCoinGain();
@@ -560,6 +638,7 @@ function Game({ initial }: { initial: GameState }) {
   };
 
   const handleAcceptVipOffer = () => {
+    if (!ensureWritable()) return;
     const offer = state.pendingVipOffer;
     if (!offer) return;
     const next = acceptVipOffer(state);
@@ -569,16 +648,18 @@ function Game({ initial }: { initial: GameState }) {
   };
 
   const handleClaimAchievement = (achId: string) => {
+    if (!ensureWritable()) return;
     const def = ACHIEVEMENTS.find((a) => a.id === achId);
     if (!def || state.claimedAchievements.includes(achId) || !def.check(state)) return;
-    packSfx.playCoinGain();
-    setState((prev) => ({
+    const ok = setState((prev) => ({
       ...prev,
       cash: Math.round((prev.cash + def.cashReward) * 100) / 100,
       repXp: prev.repXp + def.repReward,
       freeGradingVouchers: prev.freeGradingVouchers + (def.freeVoucherReward ?? 0),
       claimedAchievements: [...prev.claimedAchievements, achId],
     }));
+    if (!ok) return;
+    packSfx.playCoinGain();
     showToast(
       `领取成就「${def.title}」：+$${def.cashReward}，+${def.repReward} 声望` +
         (def.freeVoucherReward ? `，赠 ${def.freeVoucherReward} 张免费评级券！` : '！'),
@@ -587,17 +668,19 @@ function Game({ initial }: { initial: GameState }) {
   };
 
   const buyUpgrade = (cost: number, updater: (u: GameState['upgrades']) => GameState['upgrades'], label: string) => {
+    if (!ensureWritable()) return;
     if (state.cash < cost) {
       packSfx.playUiError();
       showToast(`资金不足！需要 $${cost}`, 'warning');
       return;
     }
-    packSfx.playUiConfirm();
-    setState((prev) => ({
+    const ok = setState((prev) => ({
       ...prev,
       cash: Math.round((prev.cash - cost) * 100) / 100,
       upgrades: updater(prev.upgrades),
     }));
+    if (!ok) return;
+    packSfx.playUiConfirm();
     showToast(`升级成功：${label}！`, 'success');
   };
 
@@ -608,33 +691,46 @@ function Game({ initial }: { initial: GameState }) {
   };
 
   const handleImportSave = (rawJson: string) => {
+    if (!ensureWritable()) return;
     const res = importGameStateJson(rawJson);
     if (!res.ok) {
       packSfx.playUiError();
       showToast(`导入失败：${res.error}`, 'warning');
       return;
     }
-    packSfx.playUiConfirm();
-    if (!setState(res.state)) {
-      showToast('导入期间游戏进度已变化，请重新选择存档', 'warning');
+    const persisted = commitImportedState(res.state);
+    if (!persisted.ok) {
+      packSfx.playUiError();
+      showToast(
+        `导入未生效：${persisted.error ?? '本地存储空间不足，无法写入该存档'}（已保留当前进度）`,
+        'warning'
+      );
       return;
     }
+    packSfx.playUiConfirm();
     showToast(`成功恢复存档（Day ${res.state.day} · 资金 $${res.state.cash.toFixed(2)}）！`, 'success');
   };
 
   const handleResetSave = () => {
+    if (!ensureWritable()) return;
     packSfx.playUiTick();
     setShowResetConfirm(true);
   };
 
   const handleConfirmReset = () => {
     setShowResetConfirm(false);
-    setState(createInitialState());
+    const persisted = commitImportedState(createInitialState());
+    if (!persisted.ok) {
+      packSfx.playUiError();
+      showToast(`重置未生效：${persisted.error ?? '写入失败'}`, 'warning');
+      return;
+    }
     showToast('已重置存档，欢迎回到 Day 1！', 'info');
   };
 
   const hasBlockingOverlay = Boolean(
     inspectTarget ||
+      selectedDexId !== null ||
       showHudSettings ||
       showResetConfirm ||
       state.pendingOpening ||
@@ -658,6 +754,9 @@ function Game({ initial }: { initial: GameState }) {
       if (inspectTarget) {
         packSfx.playUiBack();
         setInspectTarget(null);
+      } else if (selectedDexId !== null) {
+        packSfx.playUiBack();
+        setSelectedDexId(null);
       } else if (showResetConfirm) {
         packSfx.playUiBack();
         setShowResetConfirm(false);
@@ -686,11 +785,68 @@ function Game({ initial }: { initial: GameState }) {
 
   return (
     <div className={`min-h-screen bg-slate-950 text-slate-100 ${settings.showPromptBar ? 'pb-16 sm:pb-24' : 'pb-16'}`}>
+      {readOnly && (
+        <div role="alert" className="sticky top-0 z-[105] border-b border-amber-400/50 bg-amber-950/95 px-4 py-2.5 text-center text-xs sm:text-sm text-amber-100">
+          <span>{conflictNotice ?? '检测到另一标签页正在运行本存档，当前页面为只读模式，已防止旧快照覆盖进度。'}</span>
+          <button
+            type="button"
+            className="mx-3 cursor-pointer rounded-lg bg-amber-400 px-2.5 py-1 text-xs font-black text-slate-950 hover:bg-amber-300"
+            onClick={handleTakeOverTab}
+          >
+            重新加载最新进度并接管
+          </button>
+          <button type="button" className="cursor-pointer underline" onClick={handleExportSave}>
+            导出当前页 JSON
+          </button>
+        </div>
+      )}
       {saveFailed && (
-        <div role="alert" className="fixed inset-x-0 top-0 z-[100] bg-rose-950 p-3 text-center text-sm text-white">
+        <div role="alert" className="sticky top-0 z-[100] bg-rose-950 p-3 text-center text-sm text-white">
           存档写入失败，最新进度仅在本页，刷新前请备份。
-          <button className="mx-3 underline" onClick={handleExportSave}>导出 JSON</button>
-          <button className="underline" onClick={retrySave}>重试保存</button>
+          <button type="button" className="mx-3 cursor-pointer underline" onClick={handleExportSave}>导出 JSON</button>
+          <button type="button" className="cursor-pointer underline" onClick={() => retrySave()}>重试保存</button>
+        </div>
+      )}
+      {state.pendingIdentityResolutions && state.pendingIdentityResolutions.length > 0 && (
+        <div role="alert" className="border-b border-sky-400/40 bg-slate-900 px-4 py-3 text-xs text-sky-100">
+          <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2">
+            <div>
+              <strong className="text-amber-300">存档升级待确认：</strong>
+              检测到历史版本共享编号的 EM-SP ACE 卡牌，为避免静默换卡，请确认其原始归属版本：
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {state.pendingIdentityResolutions.map((ambId) => {
+                if (ambId !== 'EM-SP-ACE-1' && ambId !== 'EM-SP-ACE-2') return null;
+                const meta = AMBIGUOUS_EMSP_ACE_MAP[ambId];
+                return (
+                  <span key={ambId} className="inline-flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1">
+                    <span className="font-mono font-bold text-white">{ambId}</span>
+                    <button
+                      type="button"
+                      onClick={() => handleResolveAmbiguousAce(ambId, 'legacy')}
+                      className="cursor-pointer rounded bg-emerald-500/20 px-2 py-0.5 font-bold text-emerald-200 hover:bg-emerald-500/35"
+                    >
+                      {meta.legacyLabel}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleResolveAmbiguousAce(ambId, 'xy')}
+                      className="cursor-pointer rounded bg-sky-500/20 px-2 py-0.5 font-bold text-sky-200 hover:bg-sky-500/35"
+                    >
+                      {meta.xyLabel}
+                    </button>
+                  </span>
+                );
+              })}
+              <button
+                type="button"
+                onClick={handleExportPreMigrationBackup}
+                className="cursor-pointer rounded border border-slate-600 px-2 py-1 text-slate-200 hover:bg-slate-800"
+              >
+                导出迁移前原档
+              </button>
+            </div>
+          </div>
         </div>
       )}
       {/* Top Sticky Console-Grade HUD Header */}
@@ -961,8 +1117,8 @@ function Game({ initial }: { initial: GameState }) {
             {tab === 'dex' && (
               <DexTab
                 state={state}
+                onSelectDexId={setSelectedDexId}
                 onClaimAchievement={handleClaimAchievement}
-                onInspect3D={setInspectTarget}
               />
             )}
 
@@ -1050,22 +1206,77 @@ function Game({ initial }: { initial: GameState }) {
         </FocusLayer>
       )}
 
+      {/* Pokédex Multi-Variant Detail Modal (Top-Level Blocking Overlay with Focus Restore) */}
+      {selectedDexId !== null && (
+        <FocusLayer inactive={!!inspectTarget}>
+          <Suspense
+            fallback={
+              <div className="fixed inset-0 z-40 flex flex-col items-center justify-center gap-3 bg-slate-950/90 text-sm font-bold text-emerald-300 backdrop-blur">
+                <span>正在打开图鉴档案…</span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedDexId(null)}
+                  className="cursor-pointer rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800"
+                >
+                  关闭返回
+                </button>
+              </div>
+            }
+          >
+            <DexDetailModal
+              dexId={selectedDexId}
+              state={state}
+              onInspect3D={setInspectTarget}
+              onClose={() => {
+                packSfx.playUiBack();
+                setSelectedDexId(null);
+              }}
+            />
+          </Suspense>
+        </FocusLayer>
+      )}
+
       {/* Lazy-Loaded Pack Opener Overlay (persisted in state.pendingOpening so refresh never loses cards!) */}
       {state.pendingOpening && (
         <FocusLayer inactive={!!inspectTarget}>
           <ErrorBoundary fallback={
             <div role="dialog" className="fixed inset-0 z-40 grid place-content-center gap-4 bg-slate-950 p-5 text-center">
               <p>拆包台加载失败，本次抽取结果已保留。</p>
-              <button className="rounded-lg bg-emerald-700 p-3" onClick={() => {
-                const session = state.pendingOpening;
-                if (session) handleFinishOpening(session.packs.flatMap((p) => p.cards), 0);
-              }}>跳过动画，全部入库</button>
+              <button
+                type="button"
+                className="cursor-pointer rounded-lg bg-emerald-700 px-4 py-3 font-bold text-white hover:bg-emerald-600"
+                onClick={() => {
+                  const session = state.pendingOpening;
+                  if (session) handleFinishOpening(session.packs.flatMap((p) => p.cards), 0);
+                }}
+              >
+                跳过动画，按原结果全部入库
+              </button>
             </div>
           }>
             <Suspense
               fallback={
-                <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/90 text-sm font-bold tracking-widest text-emerald-300 backdrop-blur">
-                  正在准备拆包台…
+                <div
+                  role="dialog"
+                  aria-label="正在准备拆包台"
+                  className="fixed inset-0 z-40 flex flex-col items-center justify-center gap-4 bg-slate-950/92 p-6 text-center backdrop-blur"
+                >
+                  <div className="text-sm font-bold tracking-widest text-emerald-300">
+                    正在准备拆包台…
+                  </div>
+                  <p className="max-w-sm text-xs text-slate-400">
+                    本次抽取的 {state.pendingOpening.packs.reduce((n, p) => n + p.cards.length, 0)} 张卡牌结果已安全锁定。若网络较慢，可直接跳过动画按原结果入库。
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const session = state.pendingOpening;
+                      if (session) handleFinishOpening(session.packs.flatMap((p) => p.cards), 0);
+                    }}
+                    className="min-h-[44px] cursor-pointer rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-black text-slate-950 hover:bg-emerald-400 transition"
+                  >
+                    按原结果直接入库
+                  </button>
                 </div>
               }
             >
@@ -1095,13 +1306,29 @@ function Game({ initial }: { initial: GameState }) {
           <ErrorBoundary fallback={
             <div role="alert" className="fixed inset-0 z-50 grid place-content-center gap-4 bg-slate-950 p-5 text-center">
               鉴赏室未能加载，请检查网络或浏览器的 3D 支持。
-              <button className="text-emerald-300 underline" onClick={() => setInspectTarget(null)}>返回游戏</button>
+              <button type="button" className="cursor-pointer text-emerald-300 underline" onClick={() => setInspectTarget(null)}>返回游戏</button>
             </div>
           }>
             <Suspense
               fallback={
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/90 text-sm font-bold tracking-widest text-amber-300 backdrop-blur">
-                  正在加载 360° 全息鉴赏室...
+                <div
+                  role="dialog"
+                  aria-label="正在加载全息鉴赏室"
+                  className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-4 bg-slate-950/92 p-6 text-center backdrop-blur"
+                >
+                  <div className="text-sm font-bold tracking-widest text-amber-300">
+                    正在加载 360° 全息鉴赏室（{inspectTarget.card.zhName}）…
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      packSfx.playUiBack();
+                      setInspectTarget(null);
+                    }}
+                    className="min-h-[40px] cursor-pointer rounded-xl border border-slate-700 bg-slate-900 px-4 py-2 text-xs font-bold text-slate-200 hover:bg-slate-800 transition"
+                  >
+                    返回 2D 界面
+                  </button>
                 </div>
               }
             >

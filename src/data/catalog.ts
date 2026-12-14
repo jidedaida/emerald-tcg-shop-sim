@@ -35,6 +35,8 @@ interface RawMegaPokemon {
   variantCount: number;
 }
 
+export const CURRENT_CATALOG_VERSION = 'xy-mega-v2';
+
 export interface SetDefinition {
   id: SetId;
   name: string;
@@ -50,6 +52,8 @@ export interface SetDefinition {
   coverDexId: number;
   coverImage: string;
   isHighClass?: boolean;
+  highlightTemplateIds: string[];
+  highlightNotes?: string[];
   highlights: string[];
 }
 
@@ -127,8 +131,9 @@ export const SET_DEFINITIONS: SetDefinition[] = [
     unlockRepLv: 1,
     unlockDexCount: 0,
     coverDexId: 384,
-    coverImage: './holo-cards/rayquaza-sar/assets/preview.webp',
-    highlights: ['裂空座 ex SAR (3D全息)', '巨金怪 ex SAR (3D全息)', '裂空座 ex UR (黑金3D)', '沙奈朵 ex SAR', '火焰鸡 ex SAR'],
+    coverImage: './holo-cards/rayquaza-sar/assets/preview-thumb.webp',
+    highlightTemplateIds: ['EM1-SAR-384', 'EM1-SAR-376', 'EM1-UR-384', 'EM1-SAR-282', 'EM1-SAR-257'],
+    highlights: [],
   },
   {
     id: 'EM2',
@@ -144,7 +149,8 @@ export const SET_DEFINITIONS: SetDefinition[] = [
     unlockDexCount: 65,
     coverDexId: 382,
     coverImage: '',
-    highlights: ['盖欧卡 ex SAR', '固拉多 ex SAR', '拉帝亚斯/欧斯 SAR', '代欧奇希斯 UR', '美纳斯 AR'],
+    highlightTemplateIds: ['EM2-SAR-382', 'EM2-SAR-383', 'EM2-SAR-380', 'EM2-UR-385', 'EM2-SAR-350'],
+    highlights: [],
   },
   {
     id: 'EM3',
@@ -160,7 +166,8 @@ export const SET_DEFINITIONS: SetDefinition[] = [
     unlockDexCount: 150,
     coverDexId: 6,
     coverImage: '',
-    highlights: ['喷火龙 ex SAR', '皮卡丘 ex SAR', '超梦 ex UR', '梦幻 ex SAR', '耿鬼 ex SAR'],
+    highlightTemplateIds: ['EM3-SAR-6', 'EM3-SAR-25', 'EM3-UR-150', 'EM3-SAR-151', 'EM3-SAR-94'],
+    highlights: [],
   },
   {
     id: 'EM4',
@@ -176,7 +183,8 @@ export const SET_DEFINITIONS: SetDefinition[] = [
     unlockDexCount: 240,
     coverDexId: 249,
     coverImage: '',
-    highlights: ['洛奇亚 ex SAR', '凤王 ex UR', '月亮伊布 ex SAR', '班基拉斯 ex SAR', '时拉比 SAR'],
+    highlightTemplateIds: ['EM4-SAR-249', 'EM4-UR-250', 'EM4-SAR-197', 'EM4-SAR-248', 'EM4-SAR-251'],
+    highlights: [],
   },
   {
     id: 'XY1',
@@ -192,7 +200,8 @@ export const SET_DEFINITIONS: SetDefinition[] = [
     unlockDexCount: 30,
     coverDexId: 716,
     coverImage: '',
-    highlights: ['哲尔尼亚斯 SAR', '伊裴尔塔尔 SAR', 'Mega 甲贺忍蛙 SAR', 'Mega 基格尔德 UR', '仙子伊布 AR'],
+    highlightTemplateIds: ['XY1-SAR-716', 'XY1-SAR-717', 'XY1-SAR-658', 'XY1-UR-718', 'XY1-SAR-700'],
+    highlights: [],
   },
   {
     id: 'XY2',
@@ -208,7 +217,8 @@ export const SET_DEFINITIONS: SetDefinition[] = [
     unlockDexCount: 120,
     coverDexId: 384,
     coverImage: '',
-    highlights: ['Mega 裂空座 UR', '原始固拉多 / 盖欧卡', 'Mega 喷火龙 X / Y', 'Mega 沙奈朵 / 巨金怪', 'Mega 路卡利欧 / 耿鬼'],
+    highlightTemplateIds: ['XY2-UR-384-MEGA', 'XY2-UR-383-PRIMAL', 'XY2-SAR-6-MEGAX', 'XY2-SAR-282-MEGA', 'XY2-SAR-448-MEGA'],
+    highlights: [],
   },
   {
     id: 'EM-SP',
@@ -223,9 +233,11 @@ export const SET_DEFINITIONS: SetDefinition[] = [
     unlockRepLv: 11,
     unlockDexCount: 280,
     coverDexId: 384,
-    coverImage: './holo-cards/rayquaza-ur/assets/preview.webp',
+    coverImage: './holo-cards/rayquaza-ur/assets/preview-thumb.webp',
     isHighClass: true,
-    highlights: ['每包必出高罕', '每盒保底 SAR/UR', '色违小闪 (S)', '色违全图 (SSR)', '1.2% 色违神包'],
+    highlightTemplateIds: ['EM-SP-SAR-384', 'EM-SP-UR-384', 'EM-SP-SAR-376'],
+    highlightNotes: ['每包必出高罕', '每盒保底 SAR/UR + SSR', '色违 S / SSR', '1.2% 色违神包'],
+    highlights: [],
   },
 ];
 
@@ -257,15 +269,37 @@ for (const m of rawMegaPokemon) activeDexIdSet.add(m.dexId);
 export const ACTIVE_DEX_IDS: number[] = Array.from(activeDexIdSet).sort((a, b) => a - b);
 export const ACTIVE_DEX_COUNT = ACTIVE_DEX_IDS.length;
 
+export const AMBIGUOUS_EMSP_ACE_MAP: Record<
+  'EM-SP-ACE-1' | 'EM-SP-ACE-2',
+  { legacyId: string; legacyLabel: string; xyId: string; xyLabel: string }
+> = {
+  'EM-SP-ACE-1': {
+    legacyId: 'EM-SP-ACE-350',
+    legacyLabel: '美纳斯 (#350 · 绿宝石 386 旧版)',
+    xyId: 'EM-SP-ACE-386',
+    xyLabel: '代欧奇希斯 (#386 · XY/Mega 版)',
+  },
+  'EM-SP-ACE-2': {
+    legacyId: 'EM-SP-ACE-330',
+    legacyLabel: '沙漠蜻蜓 (#330 · 绿宝石 386 旧版)',
+    xyId: 'EM-SP-ACE-385',
+    xyLabel: '基拉祈 (#385 · XY/Mega 版)',
+  },
+};
+
 function buildCatalog(): {
   cards: CardTemplate[];
   byId: Record<string, CardTemplate>;
+  legacyById: Record<string, CardTemplate>;
   bySetAndRarity: Record<SetId, Record<Rarity, CardTemplate[]>>;
   byDex: Record<number, CardTemplate[]>;
   pokemonByDex: Record<number, RawPokemon>;
+  legacyOnlyIds: ReadonlySet<string>;
+  newOnlyEmspIds: ReadonlySet<string>;
 } {
   const cards: CardTemplate[] = [];
   const byId: Record<string, CardTemplate> = {};
+  const legacyById: Record<string, CardTemplate> = {};
   const byDex: Record<number, CardTemplate[]> = {};
   const pokemonByDex: Record<number, RawPokemon> = {};
 
@@ -289,6 +323,14 @@ function buildCatalog(): {
     if (card.dexId > 0) {
       if (!byDex[card.dexId]) byDex[card.dexId] = [];
       byDex[card.dexId].push(card);
+    }
+  };
+
+  const addLegacy = (card: CardTemplate) => {
+    const legacyCard: CardTemplate = { ...card, legacy: true };
+    legacyById[legacyCard.id] = legacyCard;
+    if (!Object.hasOwn(byId, legacyCard.id)) {
+      byId[legacyCard.id] = legacyCard;
     }
   };
 
@@ -736,10 +778,11 @@ function buildCatalog(): {
       cardNumber: `SP-AR-${i + 1}`,
     });
   });
+  // Canonical species-keyed ACE IDs for current EM-SP pull pool (prevents future ranking collisions)
   topAll.slice(10, 12).forEach((p, i) => {
     const zh = ZH_POKEMON_NAMES[p.dexId] || p.enName;
     add({
-      id: `EM-SP-ACE-${i + 1}`,
+      id: `EM-SP-ACE-${p.dexId}`,
       dexId: p.dexId,
       setId: 'EM-SP',
       zhName: `开拓象征 ACE (${zh})`,
@@ -792,7 +835,144 @@ function buildCatalog(): {
     });
   });
 
-  return { cards, byId, bySetAndRarity, byDex, pokemonByDex };
+  // 4. Historical EM-SP Registry (pre-XY Emerald-386 pool from b92f30f / 48dbc39)
+  // Registered in `byId` / `legacyById` so legacy saves always resolve, display, trade, and grade
+  // without re-entering the active pull pool (`bySetAndRarity`).
+  const activeEmspIds = new Set(cards.filter((c) => c.setId === 'EM-SP').map((c) => c.id));
+  const legacyEmspIds = new Set<string>();
+  const legacyOnlyIds = new Set<string>();
+
+  const legacyTopAll = [...rawEmeraldPokemon].sort((a, b) => {
+    const rank = { S: 0, A: 1, B: 2, C: 3 };
+    return rank[a.popTier] - rank[b.popTier] || b.dexId - a.dexId;
+  });
+  const legacySpBasePool = [
+    ...legacyTopAll.filter((p) => p.baseRarity === 'C').slice(0, 24),
+    ...legacyTopAll.filter((p) => p.baseRarity === 'U').slice(0, 20),
+    ...legacyTopAll.filter((p) => p.baseRarity === 'R').slice(0, 16),
+    ...legacyTopAll.filter((p) => p.baseRarity === 'RR').slice(0, 20),
+  ];
+  const registerLegacyCandidate = (tpl: CardTemplate) => {
+    legacyEmspIds.add(tpl.id);
+    if (!activeEmspIds.has(tpl.id)) {
+      legacyOnlyIds.add(tpl.id);
+      addLegacy(tpl);
+    }
+  };
+  for (const p of legacySpBasePool) {
+    const zh = ZH_POKEMON_NAMES[p.dexId] || p.enName;
+    registerLegacyCandidate({
+      id: `EM-SP-BASE-${p.dexId}`,
+      dexId: p.dexId,
+      setId: 'EM-SP',
+      zhName: p.baseRarity === 'RR' ? `${zh} ex` : zh,
+      enName: p.tcgCardName || p.enName,
+      rarity: p.baseRarity,
+      popTier: p.popTier,
+      image: p.image,
+      tcgCardId: p.tcgCardId,
+      cardNumber: `SP-${p.dexId}`,
+    });
+  }
+  legacyTopAll.filter((p) => p.baseRarity !== 'RR').slice(0, 24).forEach((p, i) => {
+    const zh = ZH_POKEMON_NAMES[p.dexId] || p.enName;
+    registerLegacyCandidate({
+      id: `EM-SP-S-${p.dexId}`,
+      dexId: p.dexId,
+      setId: 'EM-SP',
+      zhName: `色违 ${zh} S`,
+      enName: `Shiny ${p.enName}`,
+      rarity: 'S',
+      popTier: p.popTier,
+      image: p.altImage || p.image,
+      tcgCardId: p.tcgCardId,
+      cardNumber: `S-${String(i + 1).padStart(2, '0')}`,
+    });
+  });
+  legacyTopAll.filter((p) => p.baseRarity === 'RR').slice(0, 10).forEach((p, i) => {
+    const zh = ZH_POKEMON_NAMES[p.dexId] || p.enName;
+    registerLegacyCandidate({
+      id: `EM-SP-SSR-${p.dexId}`,
+      dexId: p.dexId,
+      setId: 'EM-SP',
+      zhName: `色违 ${zh} ex SSR`,
+      enName: `Shiny ${p.enName} ex SSR`,
+      rarity: 'SSR',
+      popTier: p.popTier,
+      image: p.exImage || p.image,
+      tcgCardId: p.tcgCardId,
+      cardNumber: `SSR-${String(i + 1).padStart(2, '0')}`,
+    });
+  });
+  legacyTopAll.slice(0, 8).forEach((p, i) => {
+    const zh = ZH_POKEMON_NAMES[p.dexId] || p.enName;
+    registerLegacyCandidate({
+      id: `EM-SP-AR-${p.dexId}`,
+      dexId: p.dexId,
+      setId: 'EM-SP',
+      zhName: `${zh} 庆典 AR`,
+      enName: `${p.enName} Festival AR`,
+      rarity: 'AR',
+      popTier: p.popTier,
+      image: p.altImage || p.image,
+      tcgCardId: p.tcgCardId,
+      cardNumber: `SP-AR-${i + 1}`,
+    });
+  });
+  // Historical EM-SP ACE canonical templates: Milotic (#350) & Flygon (#330)
+  legacyTopAll.slice(10, 12).forEach((p, i) => {
+    const zh = ZH_POKEMON_NAMES[p.dexId] || p.enName;
+    addLegacy({
+      id: `EM-SP-ACE-${p.dexId}`,
+      dexId: p.dexId,
+      setId: 'EM-SP',
+      zhName: `开拓象征 ACE (${zh})`,
+      enName: `Frontier Symbol ACE`,
+      rarity: 'ACE',
+      popTier: 'A',
+      image: p.altImage || p.image,
+      tcgCardId: p.tcgCardId,
+      cardNumber: `SP-ACE-${i + 1}`,
+    });
+  });
+  // Unmigrated/ambiguous alias entries (kept resolvable while awaiting explicit player choice)
+  topAll.slice(10, 12).forEach((p, i) => {
+    const zh = ZH_POKEMON_NAMES[p.dexId] || p.enName;
+    addLegacy({
+      id: `EM-SP-ACE-${i + 1}`,
+      dexId: p.dexId,
+      setId: 'EM-SP',
+      zhName: `开拓象征 ACE #${i + 1} (${zh} / 待确认版本)`,
+      enName: `Frontier Symbol ACE #${i + 1}`,
+      rarity: 'ACE',
+      popTier: 'A',
+      image: p.altImage || p.image,
+      tcgCardId: p.tcgCardId,
+      cardNumber: `SP-ACE-${i + 1}`,
+    });
+  });
+
+  const newOnlyEmspIds = new Set<string>();
+  for (const id of activeEmspIds) {
+    if (!legacyEmspIds.has(id) && !id.startsWith('EM-SP-SAR-') && !id.startsWith('EM-SP-UR-') && !id.startsWith('EM-SP-ACE-')) {
+      newOnlyEmspIds.add(id);
+    }
+  }
+
+  // 5. Generate & validate chase-card highlights strictly from pullable set templates
+  for (const def of SET_DEFINITIONS) {
+    const pullableInSet = new Set(Object.values(bySetAndRarity[def.id]).flat().map((c) => c.id));
+    const cardHighlights = def.highlightTemplateIds.map((tplId) => {
+      const tpl = byId[tplId];
+      if (!tpl || tpl.setId !== def.id || !pullableInSet.has(tplId)) {
+        throw new Error(`Invalid highlight template "${tplId}" for set ${def.id}`);
+      }
+      return tpl.holoStudio ? `${tpl.zhName} (3D全息)` : tpl.zhName;
+    });
+    def.highlights = def.highlightNotes ? [...def.highlightNotes, ...cardHighlights] : cardHighlights;
+  }
+
+  return { cards, byId, legacyById, bySetAndRarity, byDex, pokemonByDex, legacyOnlyIds, newOnlyEmspIds };
 }
 
 export const CATALOG = buildCatalog();

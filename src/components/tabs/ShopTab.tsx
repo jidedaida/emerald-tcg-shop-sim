@@ -254,9 +254,9 @@ export const ShopTab: React.FC<Props> = ({
                         step={0.01}
                         value={listing.priceRatio}
                         onChange={(e) => onUpdateShelfPrice(listing.cardUid, Number(e.target.value))}
-                        className="h-5 sm:h-6 w-full cursor-pointer accent-emerald-400"
+                        className="min-h-[36px] w-full cursor-pointer py-2 accent-emerald-400"
                       />
-                      <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] sm:text-xs text-slate-300">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px] sm:text-xs text-slate-300">
                         <span className="truncate">
                           市价 ${mPrice.toFixed(2)} ×{' '}
                           <strong className="text-white">{Math.round(listing.priceRatio * 100)}%</strong>
@@ -264,7 +264,7 @@ export const ShopTab: React.FC<Props> = ({
                         <button
                           type="button"
                           onClick={() => onUnlist(listing.cardUid)}
-                          className="min-h-[28px] sm:min-h-[34px] cursor-pointer rounded-lg border border-rose-500/35 bg-rose-500/10 px-2 sm:px-2.5 py-0.5 sm:py-1 text-[10px] sm:text-xs font-bold text-rose-300 hover:bg-rose-500/20 transition"
+                          className="min-h-[36px] min-w-[48px] cursor-pointer rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 py-1.5 text-[11px] sm:text-xs font-bold text-rose-300 hover:bg-rose-500/20 transition"
                         >
                           下架
                         </button>

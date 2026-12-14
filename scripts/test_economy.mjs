@@ -338,4 +338,279 @@ describe('Emerald TCG Economy & Persistence Engine', () => {
     assert.ok(later.mult > 1.2 && later.mult <= 1.6, `Expected 1.2 < mult <= 1.6, got ${later.mult}`);
     assert.ok(later.price > discountedCost);
   });
+
+  it('resolves all 58 legacy-only EM-SP templates and all 907 active templates without re-adding legacy cards to pull pools', () => {
+    assert.equal(catalogMod.CATALOG.cards.length, 907);
+    assert.equal(catalogMod.CATALOG.legacyOnlyIds.size, 58);
+    assert.equal(catalogMod.CATALOG.newOnlyEmspIds.size, 58);
+
+    const activePullPool = new Set(
+      Object.values(catalogMod.CATALOG.bySetAndRarity['EM-SP']).flat().map((c) => c.id)
+    );
+    const base = economy.createInitialState();
+
+    // Every single legacy-only ID must resolve in inventory, discoveredCards, and discoveredVariants,
+    // and MUST NOT exist in the active pull pool.
+    for (const legacyId of catalogMod.CATALOG.legacyOnlyIds) {
+      const tpl = catalogMod.CATALOG.byId[legacyId];
+      assert.ok(tpl && tpl.legacy === true, `Legacy template missing or unmarked: ${legacyId}`);
+      assert.equal(activePullPool.has(legacyId), false, `Legacy template leaked into pull pool: ${legacyId}`);
+
+      const card = {
+        uid: `u_${legacyId}`,
+        templateId: legacyId,
+        finish: 'normal',
+        grade: 'NONE',
+        rawCondition: 0.7,
+        inDisplayCase: false,
+        acquiredDay: 1,
+      };
+      for (const patch of [
+        { inventory: [card] },
+        { discoveredCards: [legacyId] },
+        { discoveredVariants: [`${legacyId}:normal`] },
+      ]) {
+        const res = economy.importGameStateJson(JSON.stringify({ ...base, ...patch }));
+        assert.equal(res.ok, true, `Failed to import legacy reference ${legacyId}`);
+      }
+    }
+
+    // Every single new-only EM-SP ID must also remain resolvable and pullable.
+    for (const newId of catalogMod.CATALOG.newOnlyEmspIds) {
+      assert.ok(catalogMod.CATALOG.byId[newId], `New EM-SP template missing: ${newId}`);
+      assert.equal(activePullPool.has(newId), true, `New EM-SP template missing from pull pool: ${newId}`);
+    }
+  });
+
+  it('migrates legacy and XY EM-SP ACE cards deterministically, flags ambiguous saves, and is idempotent', () => {
+    const makeCard = (uid, templateId, grade = 'NONE', finish = 'normal') => ({
+      uid,
+      templateId,
+      finish,
+      grade,
+      rawCondition: 0.88,
+      inDisplayCase: false,
+      acquiredDay: 3,
+    });
+    const legacyOnlyId = Array.from(catalogMod.CATALOG.legacyOnlyIds)[0];
+    const base = economy.createInitialState();
+
+    // 1. Pre-XY save (sealedBoxes without XY1/XY2 + legacy EM-SP card + ACE-1/2 across inventory, grading, shelf, pendingOpening, history)
+    const legacyCard1 = makeCard('u-ace1', 'EM-SP-ACE-1', '10', 'normal');
+    const legacyCard2 = makeCard('u-ace2', 'EM-SP-ACE-2', 'NONE', 'normal');
+    const legacyOther = makeCard('u-old', legacyOnlyId, '9', 'mirror');
+    const pendingPackCards = [
+      makeCard('p1', 'EM-SP-ACE-1'),
+      makeCard('p2', legacyOnlyId),
+      ...Array.from({ length: 8 }, (_, i) => makeCard(`pf${i}`, 'EM-SP-SAR-384')),
+    ];
+    const preXySave = {
+      ...base,
+      day: 12,
+      cash: 456.78,
+      catalogVersion: undefined,
+      sealedBoxes: { EM1: 1, EM2: 0, EM3: 0, EM4: 0, 'EM-SP': 0 },
+      sealedBoxLots: [{ id: 'lot1', setId: 'EM1', boughtDay: 5, boughtPrice: 127.5, unlockedLaterAtBuy: 0 }],
+      inventory: [legacyCard1, legacyOther],
+      shelf: [{ cardUid: 'u-old', priceRatio: 1.15, listedDay: 11 }],
+      gradingQueue: [{ id: 'g-ace2', card: legacyCard2, submittedDay: 10, readyDay: 13, feePaid: 15 }],
+      pendingOpening: {
+        setId: 'EM-SP',
+        fastMode: false,
+        packs: [{ setId: 'EM-SP', isGodPack: false, cards: pendingPackCards }],
+      },
+      discoveredDex: [350, 330, 384],
+      discoveredCards: ['EM-SP-ACE-1', 'EM-SP-ACE-2', legacyOnlyId],
+      discoveredVariants: ['EM-SP-ACE-1:normal', 'EM-SP-ACE-2:normal', `${legacyOnlyId}:mirror`],
+    };
+
+    const m1 = economy.importGameStateJson(JSON.stringify(preXySave));
+    assert.equal(m1.ok, true);
+    assert.equal(m1.state.inventory[0].templateId, 'EM-SP-ACE-350');
+    assert.equal(catalogMod.CATALOG.byId[m1.state.inventory[0].templateId].dexId, 350);
+    assert.equal(m1.state.inventory[0].uid, 'u-ace1');
+    assert.equal(m1.state.inventory[0].grade, '10');
+    assert.equal(m1.state.gradingQueue[0].card.templateId, 'EM-SP-ACE-330');
+    assert.equal(catalogMod.CATALOG.byId[m1.state.gradingQueue[0].card.templateId].dexId, 330);
+    assert.equal(m1.state.pendingOpening.packs[0].cards[0].templateId, 'EM-SP-ACE-350');
+    assert.equal(m1.state.cash, 456.78);
+    assert.equal(m1.state.pendingIdentityResolutions, undefined);
+
+    // Repeat migration must be strictly idempotent
+    const m2 = economy.importGameStateJson(economy.exportGameStateJson(m1.state));
+    assert.equal(m2.ok, true);
+    assert.deepEqual(m2.state, m1.state);
+
+    // 2. c78c45b XY save with EM-SP-ACE-1/2 -> Deoxys (#386) & Jirachi (#385)
+    const xySave = {
+      ...base,
+      catalogVersion: undefined,
+      inventory: [makeCard('xy-ace1', 'EM-SP-ACE-1'), makeCard('xy-ace2', 'EM-SP-ACE-2')],
+      discoveredCards: ['EM-SP-ACE-1', 'EM-SP-ACE-2'],
+      discoveredVariants: ['EM-SP-ACE-1:normal', 'EM-SP-ACE-2:normal'],
+    };
+    const xyMigrated = economy.importGameStateJson(JSON.stringify(xySave));
+    assert.equal(xyMigrated.ok, true);
+    assert.equal(xyMigrated.state.inventory[0].templateId, 'EM-SP-ACE-386');
+    assert.equal(catalogMod.CATALOG.byId['EM-SP-ACE-386'].dexId, 386);
+    assert.equal(xyMigrated.state.inventory[1].templateId, 'EM-SP-ACE-385');
+    assert.equal(catalogMod.CATALOG.byId['EM-SP-ACE-385'].dexId, 385);
+
+    // 3. Ambiguous save (minimal JSON with EM-SP-ACE-1 and NO sealedBoxes / era evidence) -> MUST NOT silently swap
+    const ambiguous = {
+      day: 5,
+      cash: 220,
+      upgrades: {},
+      inventory: [makeCard('amb-1', 'EM-SP-ACE-1')],
+      discoveredCards: ['EM-SP-ACE-1'],
+      discoveredVariants: ['EM-SP-ACE-1:normal'],
+    };
+    const ambRes = economy.importGameStateJson(JSON.stringify(ambiguous));
+    assert.equal(ambRes.ok, true);
+    assert.equal(ambRes.state.inventory[0].templateId, 'EM-SP-ACE-1');
+    assert.deepEqual(ambRes.state.pendingIdentityResolutions, ['EM-SP-ACE-1']);
+
+    const resolved = economy.resolveAmbiguousCardIdentity(ambRes.state, 'EM-SP-ACE-1', 'legacy');
+    assert.equal(resolved.inventory[0].templateId, 'EM-SP-ACE-350');
+    assert.equal(resolved.pendingIdentityResolutions, undefined);
+  });
+
+  it('prevents stale-revision multi-tab overwrite via CAS check in saveGameState', () => {
+    const old = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    const store = new Map();
+    try {
+      Object.defineProperty(globalThis, 'localStorage', {
+        configurable: true,
+        value: {
+          getItem: (k) => (store.has(k) ? store.get(k) : null),
+          setItem: (k, v) => { store.set(k, String(v)); },
+          removeItem: (k) => { store.delete(k); },
+        },
+      });
+      const s0 = economy.createInitialState();
+      const first = economy.saveGameState({ ...s0, cash: 92.5 }, { expectedRevision: 0, writerId: 'tab-A' });
+      assert.equal(first.ok, true);
+      assert.equal(first.revision, 1);
+
+      // Tab B tries to write from stale revision 0 -> MUST fail with conflict and preserve Tab A's $92.50
+      const staleWrite = economy.saveGameState({ ...s0, day: 2, cash: 220 }, { expectedRevision: 0, writerId: 'tab-B' });
+      assert.equal(staleWrite.ok, false);
+      assert.equal(staleWrite.conflict, true);
+
+      const loaded = economy.loadGameState();
+      assert.equal(loaded.ok, true);
+      assert.equal(loaded.state.day, 1);
+      assert.equal(loaded.state.cash, 92.5);
+      assert.equal(loaded.revision, 1);
+    } finally {
+      if (old) Object.defineProperty(globalThis, 'localStorage', old);
+      else delete globalThis.localStorage;
+    }
+  });
+
+  it('deduplicates imported collections and preserves exact discoveredVariants without false normal ticks', () => {
+    const base = economy.createInitialState();
+    const inflated = {
+      ...base,
+      discoveredDex: Array.from({ length: 72 }, () => 650),
+      discoveredCards: Array.from({ length: 10 }, () => 'XY2-MEGA-384-MEGA'),
+      discoveredVariants: ['XY1-BASE-650:masterball', 'XY1-BASE-650:masterball'],
+    };
+    const res = economy.importGameStateJson(JSON.stringify(inflated));
+    assert.equal(res.ok, true);
+    assert.deepEqual(res.state.discoveredDex, [650]);
+    assert.deepEqual(res.state.discoveredCards, ['XY2-MEGA-384-MEGA']);
+    assert.deepEqual(res.state.discoveredVariants, ['XY1-BASE-650:masterball']);
+    assert.equal(res.state.discoveredVariants.includes('XY1-BASE-650:normal'), false);
+
+    const dex50 = economy.ACHIEVEMENTS.find((a) => a.id === 'dex-50');
+    const kalos72 = economy.ACHIEVEMENTS.find((a) => a.id === 'dex-kalos-72');
+    const mega10 = economy.ACHIEVEMENTS.find((a) => a.id === 'mega-collector');
+    assert.equal(dex50.check(res.state), false);
+    assert.equal(kalos72.check(res.state), false);
+    assert.equal(mega10.check(res.state), false);
+    assert.equal(economy.isSetUnlocked('XY1', res.state), false);
+
+    // Legacy save lacking discoveredVariants field gets normal finish backfilled
+    const legacyNoVariants = {
+      day: 3,
+      cash: 220,
+      upgrades: {},
+      discoveredCards: ['EM1-BASE-252'],
+    };
+    const legacyRes = economy.importGameStateJson(JSON.stringify(legacyNoVariants));
+    assert.equal(legacyRes.ok, true);
+    assert.deepEqual(legacyRes.state.discoveredVariants, ['EM1-BASE-252:normal']);
+  });
+
+  it('generates set chase highlights strictly from pullable templates and matches obtainable finishes to drop rules', () => {
+    for (const def of catalogMod.SET_DEFINITIONS) {
+      const pullable = new Set(Object.values(catalogMod.CATALOG.bySetAndRarity[def.id]).flat().map((c) => c.id));
+      assert.ok(def.highlightTemplateIds.length >= 3, `${def.id} should declare highlight template IDs`);
+      for (const tplId of def.highlightTemplateIds) {
+        const tpl = catalogMod.CATALOG.byId[tplId];
+        assert.ok(tpl, `Missing highlight template ${tplId}`);
+        assert.equal(tpl.setId, def.id, `Highlight ${tplId} does not belong to ${def.id}`);
+        assert.equal(pullable.has(tplId), true, `Highlight ${tplId} is not pullable in ${def.id}`);
+      }
+    }
+
+    assert.deepEqual(economy.getObtainableFinishes(catalogMod.CATALOG.byId['XY1-BASE-650']), ['normal', 'pokeball', 'masterball']);
+    assert.deepEqual(economy.getObtainableFinishes(catalogMod.CATALOG.byId['XY1-BASE-658']), ['normal']);
+    const stdR = catalogMod.CATALOG.bySetAndRarity.EM1.R[0];
+    assert.deepEqual(economy.getObtainableFinishes(stdR), ['normal', 'masterball']);
+    const spC = catalogMod.CATALOG.bySetAndRarity['EM-SP'].C[0];
+    assert.deepEqual(economy.getObtainableFinishes(spC), ['normal', 'mirror']);
+  });
+
+  it('targets actual Mega cards in evt-mega-evolution and keeps 7x10 bulk EV below discounted box cost', () => seeded(20261214, () => {
+    const megaEvt = economy.MARKET_EVENT_TEMPLATES.find((e) => e.id === 'evt-mega-evolution');
+    assert.ok(megaEvt && megaEvt.targetMega === true);
+    const fullMegaEvt = { ...megaEvt, startDay: 1, endDay: 3 };
+    // XY1 Mega Greninja SAR IS boosted, XY2 non-Mega Eevee is NOT boosted
+    assert.equal(economy.getEventMultiplier(catalogMod.CATALOG.byId['XY1-SAR-658'], fullMegaEvt), 1.5);
+    assert.equal(economy.getEventMultiplier(catalogMod.CATALOG.byId['XY2-MEGA-384-MEGA'], fullMegaEvt), 1.5);
+    assert.equal(economy.getEventMultiplier(catalogMod.CATALOG.byId['XY2-BASE-133'], fullMegaEvt), 1.0);
+
+    // Verify all 7 sets x all 10 market events have mean bulk quick-sell strictly below max-discounted box cost
+    const trials = 400;
+    const allEvents = economy.MARKET_EVENT_TEMPLATES.map((e) => ({ ...e, startDay: 1, endDay: 3 }));
+    for (const def of catalogMod.SET_DEFINITIONS) {
+      const discountedCost = Math.round(def.boxPrice * (1 - 0.06) * 100) / 100;
+      const boxes = Array.from({ length: trials }, () => economy.openBoosterBox(def.id, 1).packs.flatMap((p) => p.cards));
+      for (const evt of allEvents) {
+        let totalBulk = 0;
+        for (const cards of boxes) {
+          for (const c of cards) totalBulk += economy.getBulkSellPrice(c, evt);
+        }
+        const meanBulk = totalBulk / trials;
+        assert.ok(
+          meanBulk < discountedCost,
+          `${def.id} x ${evt.id}: mean bulk ($${meanBulk.toFixed(2)}) must stay below discounted cost ($${discountedCost})`
+        );
+      }
+    }
+  }));
+
+  it('appreciates new sealed box lots by unlock progression order while preserving legacy lot baselines', () => {
+    const base = economy.createInitialState();
+    const neutral = { id: 'n', title: '', description: '', multiplier: 1, startDay: 1, endDay: 99 };
+
+    // Lv.2 (repXp=60): EM1 + XY1 unlocked
+    const lv2State = { ...base, day: 1, repXp: 60, activeEvent: neutral };
+    const xy1Lot = economy.createSealedBoxLot('XY1', 127.5, lv2State);
+    assert.equal(xy1Lot.orderVersion, 2);
+    assert.equal(xy1Lot.unlockedLaterAtBuy, 0);
+
+    // Advance to Day 4 & Lv.3 (repXp=180 -> EM2 unlocked after XY1!)
+    const lv3Later = { ...lv2State, day: 4, repXp: 180 };
+    const matured = economy.getSealedBoxLotMarketPrice(xy1Lot, lv3Later);
+    assert.equal(matured.isMatured, true);
+    assert.equal(matured.price, 137.7); // +8% for unlocking EM2 after XY1
+
+    // Legacy lot without orderVersion keeps legacy order (EM2 < XY1 in legacy order -> no jump)
+    const legacyXy1Lot = { id: 'old-xy1', setId: 'XY1', boughtDay: 1, boughtPrice: 127.5, unlockedLaterAtBuy: 0 };
+    const legacyVal = economy.getSealedBoxLotMarketPrice(legacyXy1Lot, lv3Later);
+    assert.equal(legacyVal.price, 127.5);
+  });
 });

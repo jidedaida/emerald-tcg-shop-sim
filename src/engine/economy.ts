@@ -1,5 +1,10 @@
 import { validateGameState, validateLegacyCounts } from './saveValidation';
-import { CATALOG, SET_DEFINITIONS } from '../data/catalog';
+import {
+  AMBIGUOUS_EMSP_ACE_MAP,
+  CATALOG,
+  CURRENT_CATALOG_VERSION,
+  SET_DEFINITIONS,
+} from '../data/catalog';
 import type {
   CardTemplate,
   CustomerArchetype,
@@ -89,9 +94,26 @@ export function getFinishMultiplier(rarity: Rarity, finish: Finish): number {
   return 1.0;
 }
 
+export function getObtainableFinishes(tpl: CardTemplate): Finish[] {
+  if (tpl.setId === 'EM-SP') {
+    if (tpl.rarity === 'C' || tpl.rarity === 'U' || tpl.rarity === 'R') {
+      return ['normal', 'mirror'];
+    }
+    return ['normal'];
+  }
+  if (tpl.rarity === 'C' || tpl.rarity === 'U') {
+    return ['normal', 'pokeball', 'masterball'];
+  }
+  if (tpl.rarity === 'R') {
+    return ['normal', 'masterball'];
+  }
+  return ['normal'];
+}
+
 export function getEventMultiplier(tpl: CardTemplate, event: MarketEvent): number {
   let matched = false;
   if (event.targetDexIds && event.targetDexIds.includes(tpl.dexId)) matched = true;
+  if (event.targetMega && tpl.isMega) matched = true;
   if (event.targetSet && event.targetSet === tpl.setId) {
     if (!event.targetRarities || event.targetRarities.includes(tpl.rarity)) matched = true;
   } else if (!event.targetSet && event.targetRarities && event.targetRarities.includes(tpl.rarity)) {
@@ -100,7 +122,30 @@ export function getEventMultiplier(tpl: CardTemplate, event: MarketEvent): numbe
   return matched ? event.multiplier : 1.0;
 }
 
+// Valuation cache keyed by active MarketEvent signature + templateId:finish:grade
+let cachedEventSig = '';
+let marketPriceCache = new Map<string, number>();
+let bulkPriceCache = new Map<string, number>();
+
+function getEventCacheKey(event: MarketEvent): string {
+  return `${event.id}|${event.multiplier}|${event.targetSet ?? ''}|${event.targetMega ? '1' : '0'}|${event.targetRarities?.join(',') ?? ''}|${event.targetDexIds?.join(',') ?? ''}`;
+}
+
+function ensureValuationCache(event: MarketEvent): void {
+  const sig = getEventCacheKey(event);
+  if (sig !== cachedEventSig) {
+    cachedEventSig = sig;
+    marketPriceCache = new Map<string, number>();
+    bulkPriceCache = new Map<string, number>();
+  }
+}
+
 export function getCardMarketPrice(card: OwnedCard, event: MarketEvent): number {
+  ensureValuationCache(event);
+  const key = `${card.templateId}:${card.finish}:${card.grade}`;
+  const hit = marketPriceCache.get(key);
+  if (hit !== undefined) return hit;
+
   const tpl = CATALOG.byId[card.templateId];
   if (!tpl) return 0.1;
   const raw =
@@ -109,13 +154,36 @@ export function getCardMarketPrice(card: OwnedCard, event: MarketEvent): number 
     getFinishMultiplier(tpl.rarity, card.finish) *
     GRADE_MULT[card.grade] *
     getEventMultiplier(tpl, event);
-  return Math.max(0.05, Math.round(raw * 100) / 100);
+  const price = Math.max(0.05, Math.round(raw * 100) / 100);
+  marketPriceCache.set(key, price);
+  return price;
 }
 
 export const BULK_SELL_RATE = 0.65;
+/** Bulk dealer quick-sell acts as a liquidity floor: positive event surges pass through at 25%, dips pass through fully. */
+export const BULK_POSITIVE_EVENT_PASSTHROUGH = 0.25;
 
 export function getBulkSellPrice(card: OwnedCard, event: MarketEvent): number {
-  return Math.max(0.03, Math.round(getCardMarketPrice(card, event) * BULK_SELL_RATE * 100) / 100);
+  ensureValuationCache(event);
+  const key = `${card.templateId}:${card.finish}:${card.grade}`;
+  const hit = bulkPriceCache.get(key);
+  if (hit !== undefined) return hit;
+
+  const tpl = CATALOG.byId[card.templateId];
+  if (!tpl) return 0.03;
+  const evMult = getEventMultiplier(tpl, event);
+  const effectiveEvMult =
+    evMult > 1 ? 1 + (evMult - 1) * BULK_POSITIVE_EVENT_PASSTHROUGH : evMult;
+  const baseMarket =
+    BASE_VALUE[tpl.rarity] *
+    POP_MULT[tpl.popTier] *
+    getFinishMultiplier(tpl.rarity, card.finish) *
+    GRADE_MULT[card.grade] *
+    effectiveEvMult;
+  const marketRounded = Math.max(0.05, Math.round(baseMarket * 100) / 100);
+  const price = Math.max(0.03, Math.round(marketRounded * BULK_SELL_RATE * 100) / 100);
+  bulkPriceCache.set(key, price);
+  return price;
 }
 
 // ==========================================
@@ -175,11 +243,19 @@ export function getExpeditedGradingConfig(upgrades: UpgradeState): { fee: number
   return { fee: baseFee, days: 1 };
 }
 
-const SET_ORDER: Record<SetId, number> = { EM1: 1, EM2: 2, EM3: 3, EM4: 4, XY1: 5, XY2: 6, 'EM-SP': 7 };
+const LEGACY_SET_ORDER: Record<SetId, number> = { EM1: 1, EM2: 2, EM3: 3, EM4: 4, XY1: 5, XY2: 6, 'EM-SP': 7 };
+/** Aligned with actual shop-level unlock progression (Lv.1 -> 2 -> 3 -> 5 -> 6 -> 9 -> 11). */
+const UNLOCK_SET_ORDER: Record<SetId, number> = { EM1: 1, XY1: 2, EM2: 3, XY2: 4, EM3: 5, EM4: 6, 'EM-SP': 7 };
+export const CURRENT_SEALED_ORDER_VERSION = 2;
 
-export function countUnlockedLaterSets(setId: SetId, state: GameState): number {
+export function countUnlockedLaterSets(
+  setId: SetId,
+  state: GameState,
+  orderVersion = CURRENT_SEALED_ORDER_VERSION
+): number {
+  const order = orderVersion >= 2 ? UNLOCK_SET_ORDER : LEGACY_SET_ORDER;
   return SET_DEFINITIONS.filter(
-    (s) => SET_ORDER[s.id] > SET_ORDER[setId] && isSetUnlocked(s.id, state)
+    (s) => order[s.id] > order[setId] && isSetUnlocked(s.id, state)
   ).length;
 }
 
@@ -189,7 +265,8 @@ export function createSealedBoxLot(setId: SetId, boughtPrice: number, state: Gam
     setId,
     boughtDay: state.day,
     boughtPrice,
-    unlockedLaterAtBuy: countUnlockedLaterSets(setId, state),
+    unlockedLaterAtBuy: countUnlockedLaterSets(setId, state, CURRENT_SEALED_ORDER_VERSION),
+    orderVersion: CURRENT_SEALED_ORDER_VERSION,
   };
 }
 
@@ -198,6 +275,7 @@ export function createSealedBoxLot(setId: SetId, boughtPrice: number, state: Gam
  * - Held < 3 days: 88% dealer spread against boughtPrice (prevents same-day buy/sell exploit!)
  * - Held >= 3 days: appreciates strictly by actual held duration (+3% per 4 held days)
  *   + newly unlocked later sets since purchase (+8% each) + set event boost, capped at 1.60x.
+ * - Lots created prior to orderVersion 2 preserve LEGACY_SET_ORDER baseline so existing valuations never jump.
  */
 export function getSealedBoxLotMarketPrice(
   lot: SealedBoxLot,
@@ -218,9 +296,13 @@ export function getSealedBoxLotMarketPrice(
     return { price, mult: 0.88, heldDays, isMatured: false };
   }
 
-  const newlyUnlockedLater = Math.max(0, countUnlockedLaterSets(lot.setId, state) - lot.unlockedLaterAtBuy);
+  const orderVer = lot.orderVersion ?? 1;
+  const newlyUnlockedLater = Math.max(0, countUnlockedLaterSets(lot.setId, state, orderVer) - lot.unlockedLaterAtBuy);
   const ageMult = 1 + Math.floor((heldDays - 2) / 4) * 0.03 + newlyUnlockedLater * 0.08;
-  const eventBoost = state.activeEvent.targetSet === lot.setId ? state.activeEvent.multiplier : 1.0;
+  const matchesSealedEvent =
+    state.activeEvent.targetSet === lot.setId ||
+    (lot.setId === 'XY2' && Boolean(state.activeEvent.targetMega));
+  const eventBoost = matchesSealedEvent ? state.activeEvent.multiplier : 1.0;
   const mult = Math.min(1.6, Math.round(ageMult * eventBoost * 100) / 100);
   const price = Math.round(def.boxPrice * mult * 100) / 100;
   return { price, mult, heldDays, isMatured: true };
@@ -707,7 +789,7 @@ export function getConditionHint(rawCondition: number): { label: string; color: 
 // ==========================================
 // MARKET EVENTS (3-DAY CYCLES)
 // ==========================================
-const MARKET_EVENT_TEMPLATES: Omit<MarketEvent, 'startDay' | 'endDay'>[] = [
+export const MARKET_EVENT_TEMPLATES: Omit<MarketEvent, 'startDay' | 'endDay'>[] = [
   {
     id: 'evt-sky-pillar',
     title: '天空之柱异象！龙系与丰缘顶流飙升',
@@ -770,15 +852,15 @@ const MARKET_EVENT_TEMPLATES: Omit<MarketEvent, 'startDay' | 'endDay'>[] = [
   {
     id: 'evt-kalos-legends',
     title: '卡洛斯生命与破坏传说展',
-    description: '哲尔尼亚斯、伊裴尔塔尔、基格尔德、甲贺忍蛙、仙子伊布、蒂安希行情 +65%！',
+    description: '哲尔尼亚斯、伊裴尔塔尔、基格尔德、甲贺忍蛙、仙子伊布、蒂安希、胡帕、波尔凯尼恩行情 +65%！',
     targetDexIds: [716, 717, 718, 658, 700, 719, 720, 721],
     multiplier: 1.65,
   },
   {
     id: 'evt-mega-evolution',
     title: '超级进化 Mega 巅峰邀请赛',
-    description: 'XY2 超级进化扩展包人气爆棚，Mega 宝可梦与原始回归卡行情 +50%！',
-    targetSet: 'XY2',
+    description: '全卡池 Mega 超级进化与原始回归卡（含 XY1 / XY2 对应卡面及 XY2 封存盒）行情 +50%！',
+    targetMega: true,
     multiplier: 1.50,
   },
 ];
@@ -1019,7 +1101,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     rewardText: '+$40 现金 · +80 声望',
     cashReward: 40,
     repReward: 80,
-    check: (s) => s.discoveredDex.length >= 50,
+    check: (s) => new Set(s.discoveredDex).size >= 50,
   },
   {
     id: 'dex-202',
@@ -1028,7 +1110,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     rewardText: '+$200 现金 · +350 声望',
     cashReward: 200,
     repReward: 350,
-    check: (s) => s.discoveredDex.length >= 202,
+    check: (s) => new Set(s.discoveredDex).size >= 202,
   },
   {
     id: 'dex-386',
@@ -1037,7 +1119,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     rewardText: '+$1,000 现金 · +1,500 声望',
     cashReward: 1000,
     repReward: 1500,
-    check: (s) => s.discoveredDex.filter((id) => id >= 1 && id <= 386).length >= 386,
+    check: (s) => new Set(s.discoveredDex.filter((id) => id >= 1 && id <= 386)).size >= 386,
   },
   {
     id: 'dex-kalos-72',
@@ -1046,7 +1128,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     rewardText: '+$300 现金 · +500 声望',
     cashReward: 300,
     repReward: 500,
-    check: (s) => s.discoveredDex.filter((id) => id >= 650 && id <= 721).length >= 72,
+    check: (s) => new Set(s.discoveredDex.filter((id) => id >= 650 && id <= 721)).size >= 72,
   },
   {
     id: 'mega-collector',
@@ -1056,7 +1138,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     cashReward: 220,
     repReward: 350,
     check: (s) =>
-      s.discoveredCards.filter((id) => Boolean(CATALOG.byId[id]?.isMega)).length >= 10,
+      new Set(s.discoveredCards.filter((id) => Boolean(CATALOG.byId[id]?.isMega))).size >= 10,
   },
   {
     id: 'first-sar',
@@ -1140,7 +1222,18 @@ export const ACHIEVEMENTS: AchievementDef[] = [
 // ==========================================
 // INITIAL STATE & PERSISTENCE
 // ==========================================
-const STORAGE_KEY = 'emerald_tcg_shop_sim_v1';
+export const STORAGE_KEY = 'emerald_tcg_shop_sim_v1';
+export const BACKUP_STORAGE_KEY = 'emerald_tcg_shop_sim_v1_pre_migration_backup';
+export const SAVE_FORMAT_VERSION = 3;
+
+export interface PersistedSaveEnvelope {
+  version: 3;
+  catalogVersion: string;
+  revision: number;
+  writerId?: string;
+  updatedAt: number;
+  state: GameState;
+}
 
 export function createInitialState(): GameState {
   const activeEvent = pickMarketEvent(1);
@@ -1186,6 +1279,7 @@ export function createInitialState(): GameState {
       marketForecast: false,
       billboard: false,
     },
+    catalogVersion: CURRENT_CATALOG_VERSION,
   };
 }
 
@@ -1208,6 +1302,77 @@ export function acceptVipOffer(state: GameState): GameState {
     repXp: available.repXp + 35,
     inventory: available.inventory.filter((c) => c.uid !== offer.cardUid),
     pendingVipOffer: null,
+  };
+}
+
+function collectReferencedTemplateIds(state: GameState): Set<string> {
+  const refs = new Set<string>();
+  for (const c of state.inventory) refs.add(c.templateId);
+  for (const o of state.gradingQueue) refs.add(o.card.templateId);
+  for (const r of state.pendingGradingReveals) refs.add(r.card.templateId);
+  if (state.pendingOpening) {
+    for (const p of state.pendingOpening.packs) {
+      for (const c of p.cards) refs.add(c.templateId);
+    }
+  }
+  for (const id of state.discoveredCards) refs.add(id);
+  for (const v of state.discoveredVariants) {
+    const idx = v.indexOf(':');
+    if (idx > 0) refs.add(v.slice(0, idx));
+  }
+  return refs;
+}
+
+function remapTemplateIds(state: GameState, idMap: Record<string, string>): GameState {
+  const mapId = (id: string) => idMap[id] ?? id;
+  const mapCard = (c: OwnedCard): OwnedCard =>
+    Object.hasOwn(idMap, c.templateId) ? { ...c, templateId: idMap[c.templateId] } : c;
+
+  return {
+    ...state,
+    inventory: state.inventory.map(mapCard),
+    gradingQueue: state.gradingQueue.map((o) =>
+      Object.hasOwn(idMap, o.card.templateId) ? { ...o, card: mapCard(o.card) } : o
+    ),
+    pendingGradingReveals: state.pendingGradingReveals.map((r) =>
+      Object.hasOwn(idMap, r.card.templateId) ? { ...r, card: mapCard(r.card) } : r
+    ),
+    pendingOpening: state.pendingOpening
+      ? {
+          ...state.pendingOpening,
+          packs: state.pendingOpening.packs.map((p) => ({
+            ...p,
+            cards: p.cards.map(mapCard),
+          })),
+        }
+      : null,
+    discoveredCards: Array.from(new Set(state.discoveredCards.map(mapId))),
+    discoveredVariants: Array.from(
+      new Set(
+        state.discoveredVariants.map((v) => {
+          const idx = v.indexOf(':');
+          if (idx <= 0) return v;
+          const tid = v.slice(0, idx);
+          return Object.hasOwn(idMap, tid) ? `${idMap[tid]}${v.slice(idx)}` : v;
+        })
+      )
+    ),
+  };
+}
+
+export function resolveAmbiguousCardIdentity(
+  state: GameState,
+  ambiguousId: 'EM-SP-ACE-1' | 'EM-SP-ACE-2',
+  choice: 'legacy' | 'xy'
+): GameState {
+  const mapping = AMBIGUOUS_EMSP_ACE_MAP[ambiguousId];
+  const targetId = choice === 'legacy' ? mapping.legacyId : mapping.xyId;
+  const remapped = remapTemplateIds(state, { [ambiguousId]: targetId });
+  const remaining = (remapped.pendingIdentityResolutions ?? []).filter((id) => id !== ambiguousId);
+  return {
+    ...remapped,
+    pendingIdentityResolutions: remaining.length > 0 ? remaining : undefined,
+    catalogVersion: CURRENT_CATALOG_VERSION,
   };
 }
 
@@ -1237,7 +1402,7 @@ export function normalizeGameState(parsed: Partial<GameState> | null | undefined
     sealedBoxLots = migrated;
   }
 
-  const state = {
+  let state: GameState = {
     ...base,
     ...parsed,
     upgrades: { ...base.upgrades, ...parsed.upgrades },
@@ -1245,16 +1410,122 @@ export function normalizeGameState(parsed: Partial<GameState> | null | undefined
     sealedBoxLots,
   };
   if (parsed.recentSummaries === undefined && state.lastDaySummary) state.recentSummaries = [state.lastDaySummary];
+
+  // Validate structural integrity before deduplicating or migrating IDs
   validateGameState(state);
+
+  // Normalize & deduplicate permanent collection arrays so duplicate imports cannot inflate progress
+  const dedupDex = Array.from(new Set(state.discoveredDex)).sort((a, b) => a - b);
+  const dedupCards = Array.from(new Set(state.discoveredCards));
+  // Legacy saves without discoveredVariants field get normal finish backfilled for discoveredCards;
+  // modern saves with discoveredVariants preserve exact per-finish records without false-positive normal ticks.
+  const dedupVariants =
+    parsed.discoveredVariants === undefined
+      ? Array.from(new Set(dedupCards.map((id) => `${id}:normal`)))
+      : Array.from(new Set(state.discoveredVariants));
+  const dedupAchievements = Array.from(new Set(state.claimedAchievements));
+
+  state = {
+    ...state,
+    discoveredDex: dedupDex,
+    discoveredCards: dedupCards,
+    discoveredVariants: dedupVariants,
+    claimedAchievements: dedupAchievements,
+  };
+
+  // Migrate ambiguous EM-SP-ACE-1/2 IDs deterministically when era evidence is unambiguous,
+  // otherwise keep raw IDs and mark pendingIdentityResolutions without silently swapping species.
+  const refs = collectReferencedTemplateIds(state);
+  const presentAmbiguous = (['EM-SP-ACE-1', 'EM-SP-ACE-2'] as const).filter((id) => refs.has(id));
+  if (presentAmbiguous.length > 0) {
+    const rawSealedObj =
+      parsed.sealedBoxes && typeof parsed.sealedBoxes === 'object' && !Array.isArray(parsed.sealedBoxes)
+        ? (parsed.sealedBoxes as Record<string, unknown>)
+        : null;
+    const hasLegacySealedShape =
+      rawSealedObj !== null &&
+      Object.keys(rawSealedObj).length > 0 &&
+      !Object.hasOwn(rawSealedObj, 'XY1') &&
+      !Object.hasOwn(rawSealedObj, 'XY2');
+    const hasXySealedShape =
+      rawSealedObj !== null && (Object.hasOwn(rawSealedObj, 'XY1') || Object.hasOwn(rawSealedObj, 'XY2'));
+
+    let hasLegacyOnlyRef = false;
+    let hasXyRef = false;
+    for (const id of refs) {
+      if (CATALOG.legacyOnlyIds.has(id)) hasLegacyOnlyRef = true;
+      if (id.startsWith('XY1-') || id.startsWith('XY2-') || CATALOG.newOnlyEmspIds.has(id)) hasXyRef = true;
+    }
+    if (dedupDex.some((d) => d > 386)) hasXyRef = true;
+    const rawActiveEvtId = parsed.activeEvent?.id;
+    const rawNextEvtId = parsed.nextEvent?.id;
+    if (
+      rawActiveEvtId === 'evt-kalos-legends' ||
+      rawActiveEvtId === 'evt-mega-evolution' ||
+      rawNextEvtId === 'evt-kalos-legends' ||
+      rawNextEvtId === 'evt-mega-evolution'
+    ) {
+      hasXyRef = true;
+    }
+
+    const definitelyLegacy = (hasLegacyOnlyRef || hasLegacySealedShape) && !hasXyRef && !hasXySealedShape;
+    const definitelyXy = (hasXyRef || hasXySealedShape) && !hasLegacyOnlyRef && !hasLegacySealedShape;
+
+    if (definitelyLegacy) {
+      state = remapTemplateIds(state, {
+        'EM-SP-ACE-1': AMBIGUOUS_EMSP_ACE_MAP['EM-SP-ACE-1'].legacyId,
+        'EM-SP-ACE-2': AMBIGUOUS_EMSP_ACE_MAP['EM-SP-ACE-2'].legacyId,
+      });
+      state.pendingIdentityResolutions = undefined;
+    } else if (definitelyXy) {
+      state = remapTemplateIds(state, {
+        'EM-SP-ACE-1': AMBIGUOUS_EMSP_ACE_MAP['EM-SP-ACE-1'].xyId,
+        'EM-SP-ACE-2': AMBIGUOUS_EMSP_ACE_MAP['EM-SP-ACE-2'].xyId,
+      });
+      state.pendingIdentityResolutions = undefined;
+    } else {
+      state.pendingIdentityResolutions = [...presentAmbiguous];
+    }
+  } else {
+    state.pendingIdentityResolutions = undefined;
+  }
+
+  state.catalogVersion = CURRENT_CATALOG_VERSION;
+
   // Lots are authoritative; old saves also kept a redundant count per set.
   state.sealedBoxes = { ...base.sealedBoxes };
   for (const lot of sealedBoxLots) state.sealedBoxes[lot.setId]++;
+
+  // Re-validate migrated copy before committing
+  validateGameState(state);
   return reconcileVipOffer(state);
 }
 
 export type LoadResult =
-  | { ok: true; state: GameState }
+  | { ok: true; state: GameState; revision: number; migrated: boolean }
   | { ok: false; error: string; raw: string | null };
+
+export function readStoredSaveRevision(): number | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw === null) return 0;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && typeof parsed.revision === 'number' && Number.isSafeInteger(parsed.revision) && parsed.revision >= 0) {
+      return parsed.revision;
+    }
+    return 0;
+  } catch {
+    return null;
+  }
+}
+
+export function getPreMigrationBackup(): string | null {
+  try {
+    return localStorage.getItem(BACKUP_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
 
 export function loadGameState(): LoadResult {
   let raw: string | null;
@@ -1263,40 +1534,150 @@ export function loadGameState(): LoadResult {
   } catch {
     return { ok: false, error: '浏览器无法读取本地存储，请检查站点权限。', raw: null };
   }
-  if (raw === null) return { ok: true, state: createInitialState() };
-  const result = importGameStateJson(raw);
-  return result.ok ? result : { ...result, raw };
+  if (raw === null) return { ok: true, state: createInitialState(), revision: 0, migrated: false };
+  const result = importGameStateJsonWithMeta(raw);
+  if (!result.ok) return { ...result, raw };
+
+  const needsMigrationBackup =
+    result.sourceCatalogVersion !== CURRENT_CATALOG_VERSION || result.sourceVersion < SAVE_FORMAT_VERSION;
+  if (needsMigrationBackup) {
+    try {
+      if (!localStorage.getItem(BACKUP_STORAGE_KEY)) {
+        localStorage.setItem(BACKUP_STORAGE_KEY, raw);
+      }
+    } catch {
+      // Non-fatal if storage is near quota; original save remains untouched in STORAGE_KEY until next write
+    }
+  }
+
+  return {
+    ok: true,
+    state: result.state,
+    revision: result.revision,
+    migrated: needsMigrationBackup,
+  };
 }
 
-export function saveGameState(state: GameState): { ok: boolean; error?: string } {
+export interface SaveOptions {
+  expectedRevision?: number;
+  writerId?: string;
+}
+
+export interface SaveResult {
+  ok: boolean;
+  revision?: number;
+  conflict?: boolean;
+  error?: string;
+}
+
+export function saveGameState(state: GameState, options?: SaveOptions): SaveResult {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    return { ok: true };
+    const currentRaw = localStorage.getItem(STORAGE_KEY);
+    let currentRevision = 0;
+    if (currentRaw !== null) {
+      try {
+        const parsed = JSON.parse(currentRaw);
+        if (
+          parsed &&
+          typeof parsed === 'object' &&
+          !Array.isArray(parsed) &&
+          typeof parsed.revision === 'number' &&
+          Number.isSafeInteger(parsed.revision) &&
+          parsed.revision >= 0
+        ) {
+          currentRevision = parsed.revision;
+        }
+      } catch {
+        currentRevision = 0;
+      }
+    }
+
+    if (options?.expectedRevision !== undefined && currentRaw !== null && currentRevision !== options.expectedRevision) {
+      return {
+        ok: false,
+        conflict: true,
+        revision: currentRevision,
+        error: '检测到其他标签页已更新存档，已阻止旧快照覆盖',
+      };
+    }
+
+    const nextRevision = (options?.expectedRevision ?? currentRevision) + 1;
+    const envelope: PersistedSaveEnvelope = {
+      version: SAVE_FORMAT_VERSION,
+      catalogVersion: CURRENT_CATALOG_VERSION,
+      revision: nextRevision,
+      writerId: options?.writerId,
+      updatedAt: Date.now(),
+      state: { ...state, catalogVersion: CURRENT_CATALOG_VERSION },
+    };
+    const payload = JSON.stringify(envelope);
+    localStorage.setItem(STORAGE_KEY, payload);
+    const verified = localStorage.getItem(STORAGE_KEY);
+    if (verified !== null && verified !== payload) {
+      return { ok: false, error: '存档写入校验不一致，请导出 JSON 备份' };
+    }
+    return { ok: true, revision: nextRevision };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : '本地存储空间不足' };
   }
 }
 
 export function exportGameStateJson(state: GameState): string {
-  return JSON.stringify({ version: 2, exportedAt: new Date().toISOString(), state }, null, 2);
+  return JSON.stringify(
+    {
+      version: SAVE_FORMAT_VERSION,
+      catalogVersion: CURRENT_CATALOG_VERSION,
+      exportedAt: new Date().toISOString(),
+      state: { ...state, catalogVersion: CURRENT_CATALOG_VERSION },
+    },
+    null,
+    2
+  );
 }
 
-export function importGameStateJson(raw: string): { ok: true; state: GameState } | { ok: false; error: string } {
+function importGameStateJsonWithMeta(
+  raw: string
+):
+  | { ok: true; state: GameState; revision: number; sourceVersion: number; sourceCatalogVersion?: string }
+  | { ok: false; error: string } {
   try {
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('存档格式无效');
-    if ('version' in parsed && parsed.version !== 1 && parsed.version !== 2) {
+    if ('version' in parsed && parsed.version !== 1 && parsed.version !== 2 && parsed.version !== 3) {
       return { ok: false, error: '暂不支持此存档版本，请使用对应版本的游戏打开' };
     }
-    return { ok: true, state: normalizeGameState('state' in parsed ? parsed.state : parsed) };
+    const sourceVersion = typeof parsed.version === 'number' ? parsed.version : 0;
+    const revision =
+      typeof parsed.revision === 'number' && Number.isSafeInteger(parsed.revision) && parsed.revision >= 0
+        ? parsed.revision
+        : 0;
+    const inner = 'state' in parsed ? parsed.state : parsed;
+    const sourceCatalogVersion =
+      typeof parsed.catalogVersion === 'string'
+        ? parsed.catalogVersion
+        : inner && typeof inner === 'object' && typeof inner.catalogVersion === 'string'
+        ? inner.catalogVersion
+        : undefined;
+    return {
+      ok: true,
+      state: normalizeGameState(inner),
+      revision,
+      sourceVersion,
+      sourceCatalogVersion,
+    };
   } catch (e) {
     return { ok: false, error: e instanceof SyntaxError ? 'JSON 解析失败，请检查存档是否完整' : '存档字段或卡牌引用无效' };
   }
+}
+
+export function importGameStateJson(raw: string): { ok: true; state: GameState } | { ok: false; error: string } {
+  const res = importGameStateJsonWithMeta(raw);
+  return res.ok ? { ok: true, state: res.state } : res;
 }
 
 export function isSetUnlocked(setId: SetId, state: GameState): boolean {
   const def = SET_DEFINITIONS.find((s) => s.id === setId);
   if (!def) return false;
   const lv = getShopLevel(state.repXp);
-  return lv >= def.unlockRepLv || state.discoveredDex.length >= def.unlockDexCount;
+  return lv >= def.unlockRepLv || new Set(state.discoveredDex).size >= def.unlockDexCount;
 }
